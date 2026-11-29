@@ -83,7 +83,7 @@ export const ChatPlayPage: React.FC = () => {
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [autoBotActive, setAutoBotActive] = useState(false); // المعاينة التجريبية متوقفة افتراضياً عند وجود شات فعلي
 
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const chatDisconnectRef = useRef<(() => void) | null>(null);
 
   const qaPool = useMemo(() => {
@@ -132,7 +132,10 @@ export const ChatPlayPage: React.FC = () => {
   winnerBannerRef.current = winnerBanner;
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = chatContainerRef.current;
+    if (!el) return;
+    // التمرير داخل صندوق الشات فقط لمنع سحب أو تحريك صفحة الموقع ككل
+    el.scrollTop = el.scrollHeight;
   }, [chatMessages]);
 
   useEffect(() => {
@@ -850,7 +853,10 @@ export const ChatPlayPage: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs bg-[#F7F4ED]">
+              <div
+                ref={chatContainerRef}
+                className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs bg-[#F7F4ED] overscroll-contain"
+              >
                 {chatMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500 font-bold space-y-2">
                     <Radio className="h-6 w-6 text-[#0D7C66] animate-pulse" />
@@ -894,7 +900,6 @@ export const ChatPlayPage: React.FC = () => {
                     </div>
                   ))
                 )}
-                <div ref={chatEndRef} />
               </div>
 
               <form onSubmit={submitChatMessage} className="border-t border-[#151B26]/15 p-3 flex gap-2 bg-white">
