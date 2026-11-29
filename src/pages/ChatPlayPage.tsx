@@ -9,6 +9,8 @@ import {
   X,
   CheckCircle2,
   Play,
+  Pause,
+  RotateCcw,
   SkipForward,
   Wifi,
   Eye,
@@ -16,13 +18,14 @@ import {
   Shuffle,
   Loader2,
   Flame,
+  Grid,
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { resolveAssetUrl } from '../utils/assetUrl';
 import { Footer } from '../components/Footer';
 import { QABoardArt, LettersHexArt } from '../components/GameCardArt';
 import { ALL_CATALOGS, TOTAL_REAL_QUESTIONS } from '../data/catalogs';
-import { LETTER_QUESTIONS_BANK } from '../data/lettersQuestions';
+import { LETTER_QUESTIONS_BANK, ARABIC_BOARD_LETTERS, type LetterQuestion } from '../data/lettersQuestions';
 import { useApp } from '../context/AppContext';
 import {
   type LiveChatMessage,
@@ -47,6 +50,37 @@ const SIMULATED_USERS = [
   'خالد_الرياض',
   'مها_لايف',
 ];
+
+// Pointy-top interlocking 5x5 SVG honeycomb geometry
+const HEX_R = 34;
+const HEX_W = Math.sqrt(3) * HEX_R; // ~58.89
+const HEX_DY = 1.5 * HEX_R; // 51
+const BOARD_PAD_X = 40;
+const BOARD_PAD_Y = 38;
+
+function getArenaHexCenter(r: number, c: number) {
+  const shift = r % 2 === 0 ? HEX_W / 2 : 0;
+  return {
+    cx: BOARD_PAD_X + c * HEX_W + shift + 18,
+    cy: BOARD_PAD_Y + r * HEX_DY + 10,
+  };
+}
+
+function hexVerts(cx: number, cy: number, r: number): [number, number][] {
+  const hw = (Math.sqrt(3) * r) / 2;
+  return [
+    [cx, cy - r],
+    [cx + hw, cy - r / 2],
+    [cx + hw, cy + r / 2],
+    [cx, cy + r],
+    [cx - hw, cy + r / 2],
+    [cx - hw, cy - r / 2],
+  ];
+}
+
+function pts(coords: [number, number][]): string {
+  return coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+}
 
 function normalizeArabic(str: string): string {
   return str
@@ -78,7 +112,20 @@ export const ChatPlayPage: React.FC = () => {
   const [chatScore, setChatScore] = useState(0);
   const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
   const [answerRevealed, setAnswerRevealed] = useState(false);
-  const [questionTimer, setQuestionTimer] = useState(30);
+
+  // Timer controls
+  const [timerDefaultDuration, setTimerDefaultDuration] = useState<number>(30);
+  const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
+  const [questionTimer, setQuestionTimer] = useState<number>(30);
+
+  // Letters Honeycomb Mode state
+  const [boardLetters, setBoardLetters] = useState<string[]>(() => {
+    return [...ARABIC_BOARD_LETTERS].sort(() => Math.random() - 0.5).slice(0, 25);
+  });
+  const [letterOwners, setLetterOwners] = useState<(0 | 1 | 2)[]>(() => Array(25).fill(0));
+  const [activeLetterCell, setActiveLetterCell] = useState<number | null>(null);
+  const [activeLetterQuestion, setActiveLetterQuestion] = useState<LetterQuestion | null>(null);
+
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [autoBotActive, setAutoBotActive] = useState(false); // المعاينة التجريبية متوقفة افتراضياً عند وجود شات فعلي
@@ -87,6 +134,8 @@ export const ChatPlayPage: React.FC = () => {
 
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const chatDisconnectRef = useRef<(() => void) | null>(null);
+  const activeLetterCellRef = useRef<number | null>(activeLetterCell);
+  activeLetterCellRef.current = activeLetterCell;
 
   const qaPool = useMemo(() => {
     const sourceCats =
@@ -109,23 +158,19 @@ export const ChatPlayPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCatalogFilter, shuffleSeed]);
 
-  const lettersPool = useMemo(() => {
-    const items = LETTER_QUESTIONS_BANK.map((q) => ({
-      id: q.id,
-      badge: `حرف «${q.letter}» · ${q.catalogTitle}`,
-      question: q.question,
-      answer: q.answer,
-      points: 200,
-    }));
-    const unseen = items.filter((item) => !seenLetterIds.includes(item.id));
-    const seen = items.filter((item) => seenLetterIds.includes(item.id));
-    const shuffle = <T,>(arr: T[]) => [...arr].sort(() => Math.random() - 0.5);
-    return [...shuffle(unseen), ...shuffle(seen)];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shuffleSeed]);
-
-  const currentPool = selectedGame === 'letters' ? lettersPool : qaPool;
-  const activeItem = currentPool[questionIdx % Math.max(1, currentPool.length)];
+  const activeItem = useMemo(() => {
+    if (selectedGame === 'letters') {
+      if (!activeLetterQuestion) return null;
+      return {
+        id: activeLetterQuestion.id,
+        badge: `حرف «${activeLetterQuestion.letter}» · ${activeLetterQuestion.catalogTitle}`,
+        question: activeLetterQuestion.question,
+        answer: activeLetterQuestion.answer,
+        points: 200,
+      };
+    }
+    return qaPool[questionIdx % Math.max(1, qaPool.length)];
+  }, [selectedGame, activeLetterQuestion, qaPool, questionIdx]);
 
   // Refs لتفادي stale closure في callbacks الخاص بـ WebSockets
   const activeItemRef = useRef(activeItem);
@@ -168,7 +213,15 @@ export const ChatPlayPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!connected || winnerBanner || answerRevealed || questionTimer <= 0) return;
+    if (
+      !connected ||
+      winnerBanner ||
+      answerRevealed ||
+      isTimerPaused ||
+      timerDefaultDuration === 0 ||
+      questionTimer <= 0
+    )
+      return;
     const t = setTimeout(() => {
       setQuestionTimer((prev) => {
         if (prev <= 6 && prev > 1) playTone('tick');
@@ -176,7 +229,7 @@ export const ChatPlayPage: React.FC = () => {
       });
     }, 1000);
     return () => clearTimeout(t);
-  }, [connected, winnerBanner, answerRevealed, questionTimer, playTone]);
+  }, [connected, winnerBanner, answerRevealed, isTimerPaused, timerDefaultDuration, questionTimer, playTone]);
 
   useEffect(() => {
     if (!connected || !activeItem) return;
@@ -241,6 +294,14 @@ export const ChatPlayPage: React.FC = () => {
     if (matched && curActive) {
       playTone('win');
       setChatScore((s) => s + curActive.points);
+      if (activeLetterCellRef.current !== null) {
+        const cIdx = activeLetterCellRef.current;
+        setLetterOwners((prev) => {
+          const next = [...prev];
+          next[cIdx] = 2;
+          return next;
+        });
+      }
       const winBannerText = `⚡ جابها ${msg.user} من أول عبر شات ${msg.platform}! (${cleanMatchText || curActive.answer}) — +${curActive.points} للشات`;
       setWinnerBanner(winBannerText);
       showToast(`🏆 إجابة صحيحة من المشاهد ${msg.user} عبر الشات المباشر!`, 'success');
@@ -361,6 +422,8 @@ export const ChatPlayPage: React.FC = () => {
     setIsConnecting(false);
     setKickChannelInfo(null);
     setSelectedGame('none');
+    setActiveLetterCell(null);
+    setActiveLetterQuestion(null);
     playTone('click');
     showToast('تم إنهاء جلسة البث والاتصال.', 'info');
   };
@@ -382,7 +445,7 @@ export const ChatPlayPage: React.FC = () => {
   };
 
   const simulateViewerWin = () => {
-    if (winnerBanner) return;
+    if (winnerBanner || !activeItem) return;
     const winnerName = SIMULATED_USERS[Math.floor(Math.random() * SIMULATED_USERS.length)];
     const cleanAns = activeItem.answer.split('(')[0].trim();
     handleIncomingLiveMessage({
@@ -394,13 +457,116 @@ export const ChatPlayPage: React.FC = () => {
     });
   };
 
+  const awardToStreamer = () => {
+    playTone('correct');
+    const pts = activeItem?.points || 200;
+    setStreamerScore((s) => s + pts);
+    if (selectedGame === 'letters' && activeLetterCell !== null) {
+      setLetterOwners((prev) => {
+        const next = [...prev];
+        next[activeLetterCell] = 1;
+        return next;
+      });
+      setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح المذيع!`);
+    } else {
+      setWinnerBanner(`تم احتساب +${pts} لصالح ${mode === 'streamer-vs-chat' ? 'المذيع' : 'فريق ١'}!`);
+    }
+  };
+
+  const awardToChat = (username = 'الشات') => {
+    playTone('win');
+    const pts = activeItem?.points || 200;
+    setChatScore((s) => s + pts);
+    if (selectedGame === 'letters' && activeLetterCell !== null) {
+      setLetterOwners((prev) => {
+        const next = [...prev];
+        next[activeLetterCell] = 2;
+        return next;
+      });
+      setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح ${username}!`);
+    } else {
+      setWinnerBanner(`تم احتساب +${pts} لصالح ${mode === 'streamer-vs-chat' ? 'الشات' : 'فريق ٢'}!`);
+    }
+  };
+
+  const selectLetterCell = (idx: number) => {
+    playTone('click');
+    const letter = boardLetters[idx];
+    const unseen = LETTER_QUESTIONS_BANK.filter(
+      (q) => q.letter === letter && !seenLetterIds.includes(q.id)
+    );
+    const q =
+      unseen.length > 0
+        ? unseen[Math.floor(Math.random() * unseen.length)]
+        : LETTER_QUESTIONS_BANK.find((q) => q.letter === letter) || LETTER_QUESTIONS_BANK[0];
+
+    markLetterSeen([q.id]);
+    setActiveLetterCell(idx);
+    setActiveLetterQuestion(q);
+    setWinnerBanner(null);
+    setAnswerRevealed(false);
+    setQuestionTimer(timerDefaultDuration);
+    setIsTimerPaused(false);
+  };
+
+  const pickRandomLetterCell = () => {
+    const unclaimed = letterOwners
+      .map((o, idx) => (o === 0 ? idx : -1))
+      .filter((idx) => idx !== -1);
+    const pool = unclaimed.length > 0 ? unclaimed : Array.from({ length: 25 }, (_, i) => i);
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    selectLetterCell(chosen);
+  };
+
+  const shuffleLetterBoard = () => {
+    playTone('click');
+    setBoardLetters([...ARABIC_BOARD_LETTERS].sort(() => Math.random() - 0.5).slice(0, 25));
+    setLetterOwners(Array(25).fill(0));
+    setActiveLetterCell(null);
+    setActiveLetterQuestion(null);
+    setWinnerBanner(null);
+    setAnswerRevealed(false);
+    showToast('تم خلط حروف الخلية وبدء لوحة جديدة!', 'info');
+  };
+
+  const switchAlternativeLetterQuestion = () => {
+    if (activeLetterCell === null) return;
+    playTone('click');
+    const letter = boardLetters[activeLetterCell];
+    const curId = activeLetterQuestion?.id;
+    const alternatives = LETTER_QUESTIONS_BANK.filter(
+      (q) => q.letter === letter && q.id !== curId
+    );
+    const q =
+      alternatives.length > 0
+        ? alternatives[Math.floor(Math.random() * alternatives.length)]
+        : LETTER_QUESTIONS_BANK.find((q) => q.letter === letter) || LETTER_QUESTIONS_BANK[0];
+
+    markLetterSeen([q.id]);
+    setActiveLetterQuestion(q);
+    setWinnerBanner(null);
+    setAnswerRevealed(false);
+    setQuestionTimer(timerDefaultDuration);
+    setIsTimerPaused(false);
+    showToast(`تم تبديل السؤال للحرف «${letter}»!`, 'info');
+  };
+
   const nextQuestion = () => {
     playTone('click');
     setWinnerBanner(null);
     setAnswerRevealed(false);
-    setQuestionTimer(30);
-    setQuestionIdx((i) => i + 1);
+    setQuestionTimer(timerDefaultDuration);
+    setIsTimerPaused(false);
+    if (selectedGame === 'letters') {
+      setActiveLetterCell(null);
+    } else {
+      setQuestionIdx((i) => i + 1);
+    }
   };
+
+  const streamerLettersCount = letterOwners.filter((o) => o === 1).length;
+  const chatLettersCount = letterOwners.filter((o) => o === 2).length;
+  const remainingLettersCount = 25 - streamerLettersCount - chatLettersCount;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -496,14 +662,14 @@ export const ChatPlayPage: React.FC = () => {
                     <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                       <span>المذيع ضد شات البث أو فريقان</span>
                       <span className="rounded-lg bg-[#FDECE8] px-2.5 py-0.5 font-black text-[#B93822]">
-                        جولة سريعة
+                        خلية سداسية تفاعلية
                       </span>
                     </div>
                     <h3 className="mt-2 font-display text-2xl font-black text-[#151B26]">
-                      سباق المسار مع شات Kick
+                      خلية الحروف مع شات Kick
                     </h3>
                     <p className="mt-2 text-sm font-medium text-slate-600">
-                      أسئلة الحروف العربية السريعة مع التقاط تلقائي لاسم المشاهد الأسرع مباشرة من الشات.
+                      لوحة خلية الحروف السداسية التفاعلية؛ تظهر الخلية كاملة لتختار الحرف وتتحدّى الشات، وتتلوّن خانة كل حرف فوراً للفائز!
                     </p>
                     <button
                       type="button"
@@ -511,11 +677,12 @@ export const ChatPlayPage: React.FC = () => {
                         playTone('click');
                         setSelectedGame('letters');
                         setConnected(false);
-                        setQuestionIdx(0);
+                        setActiveLetterCell(null);
+                        setActiveLetterQuestion(null);
                       }}
                       className="mt-5 btn-coral w-full rounded-xl py-3 text-sm font-black"
                     >
-                      افتح ساحة الحروف للبث
+                      افتح ساحة خلية الحروف للبث
                     </button>
                   </div>
                 </div>
@@ -538,7 +705,7 @@ export const ChatPlayPage: React.FC = () => {
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#53FC18]/25 border border-[#151B26] px-3 py-1 text-xs font-black text-[#0A6656]">
                   <Radio className="h-3.5 w-3.5 text-[#0D7C66] animate-pulse" />
-                  {selectedGame === 'qa' ? 'تحدّي اللوحة مع الشات الفعلي' : 'سباق المسار مع الشات الفعلي'}
+                  {selectedGame === 'qa' ? 'تحدّي اللوحة مع الشات الفعلي' : 'خلية الحروف مع الشات الفعلي'}
                 </span>
                 <h1 className="mt-3 font-display text-2xl sm:text-3xl font-black text-[#151B26]">
                   إعداد ربط الشات الفعلي
@@ -593,21 +760,41 @@ export const ChatPlayPage: React.FC = () => {
                   }
                   className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] px-4 py-3 text-sm font-black text-[#151B26] focus:bg-white focus:outline-none placeholder:text-slate-400"
                 />
-                <div className="mt-2 flex items-center justify-between text-[11px] font-bold text-slate-500">
-                  <span>
-                    {platform === 'Kick'
-                      ? 'اكتب الرابط مثل kick.com/username أو اسم المستخدم فقط'
-                      : 'اكتب اسم المستخدم أو رابط القناة مباشرة.'}
+                <div className="mt-2 text-[11px] font-bold text-slate-500">
+                  {platform === 'Kick'
+                    ? 'اكتب الرابط مثل kick.com/username أو اسم المستخدم فقط'
+                    : 'اكتب اسم المستخدم أو رابط القناة مباشرة.'}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-black text-[#151B26] flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-[#0D7C66]" />
+                    توقيت مؤقت السؤال في البث
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {timerDefaultDuration === 0 ? 'مفتوح (بدون توقيت)' : `${timerDefaultDuration} ثانية`}
                   </span>
-                  {platform === 'Kick' && (
+                </div>
+                <div className="grid grid-cols-6 gap-2">
+                  {[15, 20, 30, 45, 60, 0].map((sec) => (
                     <button
+                      key={sec}
                       type="button"
-                      onClick={() => setChannelName('sxb')}
-                      className="text-[#0D7C66] font-black underline hover:text-[#151B26]"
+                      onClick={() => {
+                        setTimerDefaultDuration(sec);
+                        setQuestionTimer(sec);
+                      }}
+                      className={`rounded-xl border-[1.5px] border-[#151B26] py-2.5 text-xs font-black transition ${
+                        timerDefaultDuration === sec
+                          ? 'bg-[#0D7C66] text-white shadow-[2px_2px_0px_#151B26]'
+                          : 'bg-[#F7F4ED] text-[#151B26] hover:bg-white'
+                      }`}
                     >
-                      جرّب قناة نشطة الآن (sxb)
+                      {sec === 0 ? 'مفتوح ∞' : `${sec}ث`}
                     </button>
-                  )}
+                  ))}
                 </div>
               </div>
 
@@ -735,114 +922,343 @@ export const ChatPlayPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-3xl poster-card p-6 sm:p-9 text-center">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <span className="inline-block rounded-lg border border-[#151B26] bg-[#C4EFE0] px-4 py-1 text-xs font-black text-[#0A6656]">
-                    {activeItem.badge}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-xl border border-[#151B26] px-3 py-1 text-xs font-black ${
-                        questionTimer <= 5
-                          ? 'bg-[#D6452D] text-white'
-                          : 'bg-[#F7F4ED] text-[#151B26]'
-                      }`}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      {questionTimer} ث
+              {selectedGame === 'letters' && activeLetterCell === null ? (
+                <div className="rounded-3xl poster-card p-6 sm:p-8 text-center space-y-5 animate-pop-in">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#151B26]/10 pb-4">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-lg border border-[#151B26] bg-[#C4EFE0] px-3 py-1 text-xs font-black text-[#0A6656]">
+                        خلية الحروف السداسية (٢٥ حرفاً)
+                      </span>
+                      <span className="text-xs font-bold text-slate-600 hidden sm:inline">
+                        اضغط على أي حرف لبدء سؤاله وتحدي الشات!
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={pickRandomLetterCell}
+                        className="btn-ghost-arena rounded-xl px-3 py-1.5 text-xs font-black"
+                      >
+                        🎲 اختيار حرف عشوائي
+                      </button>
+                      <button
+                        type="button"
+                        onClick={shuffleLetterBoard}
+                        className="rounded-xl border border-[#151B26]/25 bg-[#F7F4ED] px-3 py-1.5 text-xs font-black text-[#151B26] hover:bg-white transition"
+                      >
+                        <Shuffle className="h-3.5 w-3.5 inline ml-1" />
+                        خلط اللوحة
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Summary Scores Pill */}
+                  <div className="flex items-center justify-center gap-3 sm:gap-6 text-xs font-black">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#E6F7F2] border border-[#0D7C66]/30 px-3.5 py-1.5 text-[#0A6656]">
+                      <span className="h-2 w-2 rounded-full bg-[#0D7C66]" />
+                      المذيع: {streamerLettersCount} حرف ({streamerScore} نقطة)
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTone('click');
-                        setShuffleSeed((s) => s + 1);
-                        setQuestionIdx(0);
-                        setWinnerBanner(null);
-                        setAnswerRevealed(false);
-                        setQuestionTimer(30);
-                      }}
-                      className="rounded-xl border border-[#151B26]/25 bg-[#F7F4ED] px-2.5 py-1 text-[11px] font-black text-[#151B26] hover:bg-white transition"
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#FDECE8] border border-[#B93822]/30 px-3.5 py-1.5 text-[#B93822]">
+                      <span className="h-2 w-2 rounded-full bg-[#D6452D]" />
+                      الشات: {chatLettersCount} حرف ({chatScore} نقطة)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4ED] border border-slate-300 px-3 py-1.5 text-slate-600">
+                      متبقي: {remainingLettersCount} حرف
+                    </span>
+                  </div>
+
+                  {/* SVG 5x5 Honeycomb Grid */}
+                  <div className="py-2 overflow-x-auto">
+                    <svg
+                      viewBox="0 0 380 300"
+                      className="w-full max-w-md sm:max-w-lg mx-auto h-auto select-none drop-shadow-sm"
+                      role="region"
+                      aria-label="لوحة خلية الحروف السداسية لساحة البث"
                     >
-                      <Shuffle className="h-3.5 w-3.5 inline ml-1" />
-                      خلط
-                    </button>
-                  </div>
-                </div>
+                      {[0, 1, 2, 3, 4].map((r) =>
+                        [0, 1, 2, 3, 4].map((c) => {
+                          const idx = r * 5 + c;
+                          const letter = boardLetters[idx] || 'أ';
+                          const owner = letterOwners[idx];
+                          const { cx, cy } = getArenaHexCenter(r, c);
+                          const verts = hexVerts(cx, cy, HEX_R - 1.5);
+                          const innerVerts = hexVerts(cx, cy, HEX_R - 6);
 
-                <h2 className="mt-4 font-display text-2xl sm:text-4xl font-black leading-relaxed text-[#151B26]">
-                  {activeItem.question}
-                </h2>
+                          const fill =
+                            owner === 1
+                              ? '#0D7C66'
+                              : owner === 2
+                              ? '#FF6B4A'
+                              : '#F7F4ED';
+                          const textFill = owner === 0 ? '#151B26' : '#FFFFFF';
 
-                {winnerBanner ? (
-                  <div className="mt-6 rounded-2xl border-2 border-[#0D7C66] bg-[#E6F7F2] p-5 animate-pop-in">
-                    <div className="flex items-center justify-center gap-2 text-[#0A6656] font-black text-base sm:text-lg">
-                      <Trophy className="h-5 w-5 text-[#EAB308]" />
-                      <span>{winnerBanner}</span>
-                    </div>
-                    <div className="mt-2 text-sm font-bold text-slate-700">
-                      الإجابة الصحيحة: <strong className="text-[#151B26]">{activeItem.answer}</strong>
-                    </div>
+                          return (
+                            <g
+                              key={`arena-hex-${idx}`}
+                              onClick={() => selectLetterCell(idx)}
+                              className="cursor-pointer transition-transform duration-150 hover:opacity-80"
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`خلية حرف ${letter}`}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  selectLetterCell(idx);
+                                }
+                              }}
+                            >
+                              <polygon
+                                points={pts(verts)}
+                                fill={fill}
+                                stroke="#151B26"
+                                strokeWidth="2.5"
+                                strokeLinejoin="round"
+                              />
+                              {owner !== 0 && (
+                                <polygon
+                                  points={pts(innerVerts)}
+                                  fill="none"
+                                  stroke="rgba(255, 255, 255, 0.45)"
+                                  strokeWidth="1.5"
+                                />
+                              )}
+                              <text
+                                x={cx}
+                                y={cy + 7}
+                                textAnchor="middle"
+                                fill={textFill}
+                                fontSize="22"
+                                fontWeight="900"
+                                fontFamily="sans-serif"
+                                className="pointer-events-none select-none"
+                              >
+                                {letter}
+                              </text>
+                              {owner === 1 && (
+                                <circle cx={cx} cy={cy - 16} r="3" fill="#53FC18" />
+                              )}
+                              {owner === 2 && (
+                                <circle cx={cx} cy={cy - 16} r="3" fill="#FEF08A" />
+                              )}
+                            </g>
+                          );
+                        })
+                      )}
+                    </svg>
                   </div>
-                ) : answerRevealed ? (
-                  <div className="mt-6 rounded-2xl border-2 border-[#B45309] bg-[#FEF3DC] p-5 animate-pop-in">
-                    <div className="text-xs font-black text-[#9A5609]">الإجابة الصحيحة</div>
-                    <div className="mt-1 font-display text-2xl sm:text-3xl font-black text-[#151B26]">
-                      {activeItem.answer}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#53FC18]/15 border border-[#151B26]/20 px-4 py-2 text-xs font-bold text-[#0A6656]">
+
+                  <div className="inline-flex items-center gap-2 rounded-xl bg-[#53FC18]/15 border border-[#151B26]/20 px-4 py-2 text-xs font-bold text-[#0A6656]">
                     <span className="h-2 w-2 rounded-full bg-[#53FC18] animate-ping" />
-                    <span>بانتظار الإجابة من شات {platform} المباشر... أول من يكتبها يُلتقط اسمه فوراً!</span>
+                    <span>انقر على أي حرف في الخلية أعلاه لفتح سؤاله وطرحه على البث والشات فوراً!</span>
                   </div>
-                )}
+                </div>
+              ) : activeItem ? (
+                <div className="rounded-3xl poster-card p-6 sm:p-9 text-center animate-pop-in">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div className="flex items-center gap-2">
+                      {selectedGame === 'letters' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTone('click');
+                            setActiveLetterCell(null);
+                          }}
+                          className="rounded-xl border border-[#151B26] bg-[#F7F4ED] px-3 py-1 text-xs font-black text-[#151B26] hover:bg-white transition flex items-center gap-1.5"
+                          title="عرض لوحة الخلية السداسية"
+                        >
+                          <Grid className="h-3.5 w-3.5 text-[#0D7C66]" />
+                          <span>لوحة الخلية</span>
+                        </button>
+                      )}
+                      <span className="inline-block rounded-lg border border-[#151B26] bg-[#C4EFE0] px-3.5 py-1 text-xs font-black text-[#0A6656]">
+                        {activeItem.badge}
+                      </span>
+                    </div>
 
-                <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
-                  {!winnerBanner && !answerRevealed && (
+                    {/* Timer with live streamer controls */}
+                    <div className="flex items-center gap-1.5 bg-[#F7F4ED] border border-[#151B26] rounded-xl px-2.5 py-1 shadow-sm">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-black transition ${
+                          questionTimer <= 5 && timerDefaultDuration > 0
+                            ? 'bg-[#D6452D] text-white animate-pulse'
+                            : isTimerPaused
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'text-[#151B26]'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        {timerDefaultDuration === 0 ? 'مفتوح ∞' : `${questionTimer}ث`}
+                      </span>
+
+                      {timerDefaultDuration > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setIsTimerPaused((p) => !p)}
+                            title={isTimerPaused ? 'استئناف الوقت' : 'إيقاف الوقت مؤقتاً'}
+                            className="p-1 rounded-md border border-[#151B26]/30 bg-white hover:bg-slate-100 text-[#151B26]"
+                          >
+                            {isTimerPaused ? <Play className="h-3 w-3 text-[#0D7C66]" /> : <Pause className="h-3 w-3 text-amber-600" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuestionTimer((t) => t + 10)}
+                            title="إضافة ١٠ ثوانٍ"
+                            className="px-1.5 py-0.5 rounded-md border border-[#151B26]/30 bg-white hover:bg-slate-100 text-[10px] font-black text-[#0D7C66]"
+                          >
+                            +10ث
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuestionTimer((t) => Math.max(0, t - 5))}
+                            title="خصم ٥ ثوانٍ"
+                            className="px-1.5 py-0.5 rounded-md border border-[#151B26]/30 bg-white hover:bg-slate-100 text-[10px] font-black text-[#D6452D]"
+                          >
+                            -5ث
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuestionTimer(timerDefaultDuration);
+                              setIsTimerPaused(false);
+                            }}
+                            title="إعادة ضبط المؤقت"
+                            className="p-1 rounded-md border border-[#151B26]/30 bg-white hover:bg-slate-100 text-[#151B26]"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+
+                      {selectedGame === 'qa' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTone('click');
+                            setShuffleSeed((s) => s + 1);
+                            setQuestionIdx(0);
+                            setWinnerBanner(null);
+                            setAnswerRevealed(false);
+                            setQuestionTimer(timerDefaultDuration);
+                            setIsTimerPaused(false);
+                          }}
+                          className="rounded-lg border border-[#151B26]/25 bg-white px-2 py-0.5 text-[11px] font-black text-[#151B26] hover:bg-slate-50 transition mr-1"
+                        >
+                          <Shuffle className="h-3 w-3 inline ml-1" />
+                          خلط
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <h2 className="mt-4 font-display text-2xl sm:text-4xl font-black leading-relaxed text-[#151B26]">
+                    {activeItem.question}
+                  </h2>
+
+                  {winnerBanner ? (
+                    <div className="mt-6 rounded-2xl border-2 border-[#0D7C66] bg-[#E6F7F2] p-5 animate-pop-in">
+                      <div className="flex items-center justify-center gap-2 text-[#0A6656] font-black text-base sm:text-lg">
+                        <Trophy className="h-5 w-5 text-[#EAB308]" />
+                        <span>{winnerBanner}</span>
+                      </div>
+                      <div className="mt-2 text-sm font-bold text-slate-700">
+                        الإجابة الصحيحة: <strong className="text-[#151B26]">{activeItem.answer}</strong>
+                      </div>
+                    </div>
+                  ) : answerRevealed ? (
+                    <div className="mt-6 rounded-2xl border-2 border-[#B45309] bg-[#FEF3DC] p-5 animate-pop-in">
+                      <div className="text-xs font-black text-[#9A5609]">الإجابة الصحيحة</div>
+                      <div className="mt-1 font-display text-2xl sm:text-3xl font-black text-[#151B26]">
+                        {activeItem.answer}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#53FC18]/15 border border-[#151B26]/20 px-4 py-2 text-xs font-bold text-[#0A6656]">
+                      <span className="h-2 w-2 rounded-full bg-[#53FC18] animate-ping" />
+                      <span>بانتظار الإجابة من شات {platform} المباشر... أول من يكتبها يُلتقط اسمه فوراً!</span>
+                    </div>
+                  )}
+
+                  <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
+                    {!winnerBanner && !answerRevealed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTone('click');
+                          setAnswerRevealed(true);
+                        }}
+                        className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-[#0D7C66]" />
+                        كشف الإجابة
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        playTone('click');
-                        setAnswerRevealed(true);
-                      }}
-                      className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black"
+                      onClick={awardToStreamer}
+                      disabled={Boolean(winnerBanner)}
+                      className="btn-mint rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
                     >
-                      <Eye className="h-3.5 w-3.5 text-[#0D7C66]" />
-                      كشف الإجابة
+                      {selectedGame === 'letters' ? 'نقطة وحرف للمذيع' : 'نقطة للمذيع / فريق ١'}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTone('correct');
-                      setStreamerScore((s) => s + activeItem.points);
-                      setWinnerBanner(`تم احتساب +${activeItem.points} لصالح ${mode === 'streamer-vs-chat' ? 'المذيع' : 'فريق ١'}!`);
-                    }}
-                    disabled={Boolean(winnerBanner)}
-                    className="btn-mint rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
-                  >
-                    نقطة للمذيع / فريق ١
-                  </button>
-                  <button
-                    type="button"
-                    onClick={simulateViewerWin}
-                    disabled={Boolean(winnerBanner)}
-                    className="btn-ghost-arena rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
-                    title="لتجربة التقاط الفائز يدوياً"
-                  >
-                    <Play className="inline h-3.5 w-3.5 ml-1 text-[#D6452D]" />
-                    محاكاة جواب مشاهد
-                  </button>
-                  <button
-                    type="button"
-                    onClick={nextQuestion}
-                    className="btn-coral inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black"
-                  >
-                    <span>السؤال التالي</span>
-                    <SkipForward className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => awardToChat('الشات')}
+                      disabled={Boolean(winnerBanner)}
+                      className="btn-ghost-arena rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
+                    >
+                      {selectedGame === 'letters' ? 'نقطة وحرف للشات' : 'نقطة للشات / فريق ٢'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={simulateViewerWin}
+                      disabled={Boolean(winnerBanner)}
+                      className="btn-ghost-arena rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-50"
+                      title="لتجربة التقاط الفائز يدوياً"
+                    >
+                      <Play className="inline h-3.5 w-3.5 ml-1 text-[#D6452D]" />
+                      محاكاة جواب مشاهد
+                    </button>
+
+                    {selectedGame === 'letters' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={switchAlternativeLetterQuestion}
+                          className="btn-ghost-arena inline-flex items-center gap-1 rounded-xl px-3.5 py-2.5 text-xs font-black"
+                          title="عرض سؤال آخر لنفس الحرف"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>سؤال بديل</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTone('click');
+                            setActiveLetterCell(null);
+                            setWinnerBanner(null);
+                            setAnswerRevealed(false);
+                          }}
+                          className="btn-coral inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black"
+                        >
+                          <Grid className="h-3.5 w-3.5" />
+                          <span>العودة للخلية لاختيار حرف</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={nextQuestion}
+                        className="btn-coral inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black"
+                      >
+                        <span>السؤال التالي</span>
+                        <SkipForward className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               <div className="flex items-center justify-between text-xs font-bold text-slate-600">
                 <button
@@ -982,11 +1398,11 @@ export const ChatPlayPage: React.FC = () => {
             <ol className="space-y-3 text-xs sm:text-sm font-medium leading-relaxed text-slate-700 list-decimal list-inside">
               <li>
                 اختر لعبة البث: <strong className="text-[#151B26]">تحدّي اللوحة</strong> أو{' '}
-                <strong className="text-[#151B26]">سباق المسار</strong>.
+                <strong className="text-[#151B26]">خلية الحروف السداسية</strong>.
               </li>
               <li>
-                اختر منصة <strong className="text-[#151B26]">Kick</strong> (أو Twitch) واكتب اسم قناتك (مثال:{' '}
-                <code className="bg-slate-100 px-1 py-0.5 rounded text-[#0D7C66] font-bold">sxb</code>).
+                اختر منصة <strong className="text-[#151B26]">Kick</strong> (أو Twitch) واكتب اسم قناتك أو رابطها (مثال:{' '}
+                <code className="bg-slate-100 px-1 py-0.5 rounded text-[#0D7C66] font-bold">kick.com/username</code>).
               </li>
               <li>
                 اضغط <strong className="text-[#151B26]">«بدء الاتصال الفعلي»</strong> — سيتم الربط التلقائي بسيرفرات Pusher الخاصة بـ Kick.
