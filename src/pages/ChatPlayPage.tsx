@@ -445,7 +445,7 @@ export const ChatPlayPage: React.FC = () => {
                 <div className="lg:col-span-6">
                   <div className="overflow-hidden rounded-2xl border-2 border-[#151B26] bg-[#151B26] shadow-[6px_6px_0px_#151B26]">
                     <img
-                      src={resolveAssetUrl('/assets/catalogs/gaming-world.jpg')}
+                      src={resolveAssetUrl('/assets/hero-stream-arena.jpg')}
                       alt="ساحة البث المباشر في منصة من أول"
                       className="h-60 sm:h-72 w-full object-cover"
                     />
