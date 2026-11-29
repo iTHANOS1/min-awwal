@@ -750,6 +750,41 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Kick.com API Proxy Helpers
+  if (req.method === 'GET' && url.pathname.startsWith('/api/kick/channel/')) {
+    const slug = url.pathname.replace('/api/kick/channel/', '').trim();
+    try {
+      const resp = await fetch(`https://kick.com/api/v2/channels/${encodeURIComponent(slug)}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      });
+      const data = await resp.json();
+      return sendJson(res, resp.status, data);
+    } catch (err) {
+      return sendJson(res, 500, { error: 'KICK_PROXY_FAILED', message: err.message });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname.startsWith('/api/kick/connection/')) {
+    const channelId = url.pathname.replace('/api/kick/connection/', '').trim();
+    try {
+      const resp = await fetch(`https://web.kick.com/api/v1/realtime/channels/${encodeURIComponent(channelId)}/chat/connection`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        },
+        body: JSON.stringify({
+          client: { id: `min-awwal-${Date.now()}`, type: 'web' },
+          capabilities: { accepted_providers: [{ provider: 'pusher' }] },
+        }),
+      });
+      const data = await resp.json();
+      return sendJson(res, resp.status, data);
+    } catch (err) {
+      return sendJson(res, 500, { error: 'KICK_CONNECTION_FAILED', message: err.message });
+    }
+  }
+
   sendJson(res, 404, { error: 'NOT_FOUND' });
 });
 
