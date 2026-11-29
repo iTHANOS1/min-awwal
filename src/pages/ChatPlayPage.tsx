@@ -561,15 +561,19 @@ export const ChatPlayPage: React.FC = () => {
                   onChange={(e) => setChannelName(e.target.value)}
                   placeholder={
                     platform === 'Kick'
-                      ? 'مثال: sxb أو رابط kick.com/sxb'
+                      ? 'مثال: kick.com/sxb أو sxb'
                       : platform === 'Twitch'
-                      ? 'مثال: shroud أو اسم القناة'
+                      ? 'مثال: twitch.tv/shroud أو shroud'
                       : '@username'
                   }
                   className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] px-4 py-3 text-sm font-black text-[#151B26] focus:bg-white focus:outline-none placeholder:text-slate-400"
                 />
                 <div className="mt-2 flex items-center justify-between text-[11px] font-bold text-slate-500">
-                  <span>اكتب اسم المستخدم كما هو في الرابط.</span>
+                  <span>
+                    {platform === 'Kick'
+                      ? 'اكتب الرابط مثل kick.com/username أو اسم المستخدم فقط بدون https.'
+                      : 'اكتب اسم المستخدم أو رابط القناة مباشرة.'}
+                  </span>
                   {platform === 'Kick' && (
                     <button
                       type="button"

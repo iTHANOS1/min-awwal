@@ -38,7 +38,7 @@ const DEFAULT_KICK_CLUSTER = 'us2';
  */
 export function cleanKickSlug(rawInput: string): string {
   let cleaned = String(rawInput || '').trim();
-  cleaned = cleaned.replace(/^https?:\/\/(www\.)?kick\.com\//i, '');
+  cleaned = cleaned.replace(/^(https?:\/\/)?(www\.)?kick\.com\//i, '');
   cleaned = cleaned.replace(/^@/, '');
   cleaned = cleaned.split('/')[0].split('?')[0].trim();
   return cleaned;
@@ -302,7 +302,13 @@ export interface ConnectTwitchChatOptions {
  */
 export function connectTwitchChat(options: ConnectTwitchChatOptions): () => void {
   const { channel, onConnected, onDisconnected, onError, onMessage } = options;
-  const cleanChan = channel.toLowerCase().replace(/^#/, '').trim();
+  const cleanChan = channel
+    .toLowerCase()
+    .replace(/^(https?:\/\/)?(www\.)?twitch\.tv\//i, '')
+    .replace(/^[#@]/, '')
+    .split('/')[0]
+    .split('?')[0]
+    .trim();
   if (!cleanChan) return () => {};
 
   let ws: WebSocket | null = null;
