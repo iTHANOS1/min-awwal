@@ -51,18 +51,20 @@ const SIMULATED_USERS = [
   'مها_لايف',
 ];
 
-// Pointy-top interlocking 5x5 SVG honeycomb geometry
-const HEX_R = 34;
-const HEX_W = Math.sqrt(3) * HEX_R; // ~58.89
-const HEX_DY = 1.5 * HEX_R; // 51
-const BOARD_PAD_X = 40;
-const BOARD_PAD_Y = 38;
+// Pointy-top interlocking 7x7 SVG honeycomb geometry with connecting perimeter borders
+const HEX_R = 46;
+const HEX_W = Math.sqrt(3) * HEX_R; // ~79.674
+const HEX_DY = 1.5 * HEX_R; // 69
+const BOARD_PAD_X = 52;
+const BOARD_PAD_Y = 58;
+const BOARD_VB_W = Math.ceil(BOARD_PAD_X + 7 * HEX_W + 14); // 624
+const BOARD_VB_H = Math.ceil(BOARD_PAD_Y * 2 + 6 * HEX_DY); // 530
 
-function getArenaHexCenter(r: number, c: number) {
-  const shift = r % 2 === 0 ? HEX_W / 2 : 0;
+function gridHexCenter(gridRow: number, gridCol: number): { cx: number; cy: number } {
+  const shift = gridRow % 2 === 0 ? HEX_W / 2 : 0;
   return {
-    cx: BOARD_PAD_X + c * HEX_W + shift + 18,
-    cy: BOARD_PAD_Y + r * HEX_DY + 10,
+    cx: BOARD_PAD_X + gridCol * HEX_W + shift,
+    cy: BOARD_PAD_Y + gridRow * HEX_DY,
   };
 }
 
@@ -80,6 +82,103 @@ function hexVerts(cx: number, cy: number, r: number): [number, number][] {
 
 function pts(coords: [number, number][]): string {
   return coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+}
+
+function getHexNeighbors(idx: number): number[] {
+  const r = Math.floor(idx / 5);
+  const c = idx % 5;
+  const deltas =
+    r % 2 === 0
+      ? [[0, -1], [0, 1], [-1, -1], [-1, 0], [1, -1], [1, 0]]
+      : [[0, -1], [0, 1], [-1, 0], [-1, 1], [1, 0], [1, 1]];
+  const res: number[] = [];
+  for (const [dr, dc] of deltas) {
+    const nr = r + dr;
+    const nc = c + dc;
+    if (nr >= 0 && nr < 5 && nc >= 0 && nc < 5) res.push(nr * 5 + nc);
+  }
+  return res;
+}
+
+function findPathForAxis(owners: (0 | 1 | 2)[], team: 1 | 2, axis: 'vertical' | 'horizontal'): number[] | null {
+  const starts: number[] = [];
+  const isGoal = (idx: number) =>
+    axis === 'vertical' ? Math.floor(idx / 5) === 4 : idx % 5 === 4;
+
+  for (let i = 0; i < 25; i++) {
+    if (owners[i] !== team) continue;
+    if ((axis === 'vertical' && Math.floor(i / 5) === 0) || (axis === 'horizontal' && i % 5 === 0)) {
+      starts.push(i);
+    }
+  }
+
+  const visited = new Set<number>(starts);
+  const parent = new Map<number, number | null>();
+  const queue: number[] = [];
+  for (const s of starts) {
+    parent.set(s, null);
+    queue.push(s);
+  }
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (isGoal(curr)) {
+      const path: number[] = [];
+      let node: number | null = curr;
+      while (node !== null) {
+        path.push(node);
+        node = parent.get(node) ?? null;
+      }
+      return path;
+    }
+    for (const nb of getHexNeighbors(curr)) {
+      if (owners[nb] === team && !visited.has(nb)) {
+        visited.add(nb);
+        parent.set(nb, curr);
+        queue.push(nb);
+      }
+    }
+  }
+  return null;
+}
+
+function shortestStepsForAxis(
+  owners: (0 | 1 | 2)[],
+  team: 1 | 2,
+  axis: 'vertical' | 'horizontal'
+): number {
+  const dist = Array(25).fill(Infinity);
+  const deque: number[] = [];
+
+  for (let i = 0; i < 25; i++) {
+    const isStart = axis === 'vertical' ? Math.floor(i / 5) === 0 : i % 5 === 0;
+    if (!isStart) continue;
+    if (owners[i] === team) {
+      dist[i] = 0;
+      deque.unshift(i);
+    } else if (owners[i] === 0) {
+      dist[i] = 1;
+      deque.push(i);
+    }
+  }
+
+  while (deque.length > 0) {
+    const u = deque.shift()!;
+    const d = dist[u];
+    const isGoal = axis === 'vertical' ? Math.floor(u / 5) === 4 : u % 5 === 4;
+    if (isGoal) return d;
+
+    for (const v of getHexNeighbors(u)) {
+      if (owners[v] !== 0 && owners[v] !== team) continue;
+      const w = owners[v] === team ? 0 : 1;
+      if (d + w < dist[v]) {
+        dist[v] = d + w;
+        if (w === 0) deque.unshift(v);
+        else deque.push(v);
+      }
+    }
+  }
+  return Infinity;
 }
 
 function normalizeArabic(str: string): string {
@@ -125,6 +224,10 @@ export const ChatPlayPage: React.FC = () => {
   const [letterOwners, setLetterOwners] = useState<(0 | 1 | 2)[]>(() => Array(25).fill(0));
   const [activeLetterCell, setActiveLetterCell] = useState<number | null>(null);
   const [activeLetterQuestion, setActiveLetterQuestion] = useState<LetterQuestion | null>(null);
+  const [winningPath, setWinningPath] = useState<number[]>([]);
+
+  const streamerSteps = useMemo(() => shortestStepsForAxis(letterOwners, 1, 'vertical'), [letterOwners]);
+  const chatSteps = useMemo(() => shortestStepsForAxis(letterOwners, 2, 'horizontal'), [letterOwners]);
 
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
@@ -299,10 +402,15 @@ export const ChatPlayPage: React.FC = () => {
         setLetterOwners((prev) => {
           const next = [...prev];
           next[cIdx] = 2;
+          const path = findPathForAxis(next, 2, 'horizontal');
+          if (path) {
+            setWinningPath(path);
+            showToast('🔥 فوز شات البث بتوصيل مسار أفقي برتقالي متصل!', 'success');
+          }
           return next;
         });
       }
-      const winBannerText = `⚡ جابها ${msg.user} من أول عبر شات ${msg.platform}! (${cleanMatchText || curActive.answer}) — +${curActive.points} للشات`;
+      const winBannerText = `⚡ جابها ${msg.user} من أول عبر شات ${msg.platform}! (${cleanMatchText || curActive.answer}) — +${curActive.points} للشات وتلوّنت الخلية بالبرتقالي!`;
       setWinnerBanner(winBannerText);
       showToast(`🏆 إجابة صحيحة من المشاهد ${msg.user} عبر الشات المباشر!`, 'success');
     }
@@ -462,12 +570,19 @@ export const ChatPlayPage: React.FC = () => {
     const pts = activeItem?.points || 200;
     setStreamerScore((s) => s + pts);
     if (selectedGame === 'letters' && activeLetterCell !== null) {
-      setLetterOwners((prev) => {
-        const next = [...prev];
-        next[activeLetterCell] = 1;
-        return next;
-      });
-      setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح المذيع!`);
+      const next = [...letterOwners];
+      next[activeLetterCell] = 1;
+      setLetterOwners(next);
+
+      const path = findPathForAxis(next, 1, 'vertical');
+      if (path) {
+        setWinningPath(path);
+        playTone('win');
+        setWinnerBanner(`🏆 مبروووك للمذيع! اتصل المسار الرأسي الأخضر بالكامل من الأعلى للأسفل واكتسح اللوحة!`);
+        showToast('🏆 فوز المذيع بتوصيل المسار الأخضر!', 'success');
+      } else {
+        setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح المذيع وتلوّنت الخلية بالأخضر!`);
+      }
     } else {
       setWinnerBanner(`تم احتساب +${pts} لصالح ${mode === 'streamer-vs-chat' ? 'المذيع' : 'فريق ١'}!`);
     }
@@ -478,12 +593,19 @@ export const ChatPlayPage: React.FC = () => {
     const pts = activeItem?.points || 200;
     setChatScore((s) => s + pts);
     if (selectedGame === 'letters' && activeLetterCell !== null) {
-      setLetterOwners((prev) => {
-        const next = [...prev];
-        next[activeLetterCell] = 2;
-        return next;
-      });
-      setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح ${username}!`);
+      const next = [...letterOwners];
+      next[activeLetterCell] = 2;
+      setLetterOwners(next);
+
+      const path = findPathForAxis(next, 2, 'horizontal');
+      if (path) {
+        setWinningPath(path);
+        playTone('win');
+        setWinnerBanner(`🔥 كفووو للشات! نجح المشاهدون في توصيل مسار أفقي برتقالي متصل من اليمين لليسار!`);
+        showToast('🔥 فوز شات البث بتوصيل المسار البرتقالي!', 'success');
+      } else {
+        setWinnerBanner(`تم احتساب حرف «${activeLetterQuestion?.letter}» و+${pts} لصالح ${username} وتلوّنت الخلية بالبرتقالي!`);
+      }
     } else {
       setWinnerBanner(`تم احتساب +${pts} لصالح ${mode === 'streamer-vs-chat' ? 'الشات' : 'فريق ٢'}!`);
     }
@@ -522,6 +644,7 @@ export const ChatPlayPage: React.FC = () => {
     playTone('click');
     setBoardLetters([...ARABIC_BOARD_LETTERS].sort(() => Math.random() - 0.5).slice(0, 25));
     setLetterOwners(Array(25).fill(0));
+    setWinningPath([]);
     setActiveLetterCell(null);
     setActiveLetterQuestion(null);
     setWinnerBanner(null);
@@ -566,7 +689,6 @@ export const ChatPlayPage: React.FC = () => {
 
   const streamerLettersCount = letterOwners.filter((o) => o === 1).length;
   const chatLettersCount = letterOwners.filter((o) => o === 2).length;
-  const remainingLettersCount = 25 - streamerLettersCount - chatLettersCount;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -953,54 +1075,269 @@ export const ChatPlayPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Summary Scores Pill */}
-                  <div className="flex items-center justify-center gap-3 sm:gap-6 text-xs font-black">
-                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#E6F7F2] border border-[#0D7C66]/30 px-3.5 py-1.5 text-[#0A6656]">
-                      <span className="h-2 w-2 rounded-full bg-[#0D7C66]" />
-                      المذيع: {streamerLettersCount} حرف ({streamerScore} نقطة)
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#FDECE8] border border-[#B93822]/30 px-3.5 py-1.5 text-[#B93822]">
-                      <span className="h-2 w-2 rounded-full bg-[#D6452D]" />
-                      الشات: {chatLettersCount} حرف ({chatScore} نقطة)
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4ED] border border-slate-300 px-3 py-1.5 text-slate-600">
-                      متبقي: {remainingLettersCount} حرف
-                    </span>
+                  {/* Connection Directions & Progress Legend */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl mx-auto">
+                    <div className="rounded-2xl border-2 border-[#0D7C66] bg-[#E6F7F2] p-3 text-right">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-xs font-black text-[#0A6656]">
+                          <span className="h-3 w-3 rounded-full bg-[#0D7C66]" />
+                          المذيع (الأخضر): مسار رأسي ↕
+                        </span>
+                        <span className="text-xs font-black text-[#0A6656]">
+                          {streamerLettersCount} حرف
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-bold text-slate-700">
+                        {streamerSteps === 0
+                          ? '🏆 اتصل المسار واكتمل الفوز!'
+                          : streamerSteps === Infinity
+                          ? 'المسار مقطوع حالياً'
+                          : `متبقي للاتصال: ${streamerSteps} ${streamerSteps === 1 ? 'خلية واحدة' : 'خلايا'} من الأعلى للأسفل`}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border-2 border-[#D97706] bg-[#FFFBEB] p-3 text-right">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-xs font-black text-[#B45309]">
+                          <span className="h-3 w-3 rounded-full bg-[#D97706]" />
+                          الشات (البرتقالي): مسار أفقي ↔
+                        </span>
+                        <span className="text-xs font-black text-[#B45309]">
+                          {chatLettersCount} حرف
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-bold text-slate-700">
+                        {chatSteps === 0
+                          ? '🔥 اتصل المسار واكتمل الفوز!'
+                          : chatSteps === Infinity
+                          ? 'المسار مقطوع حالياً'
+                          : `متبقي للاتصال: ${chatSteps} ${chatSteps === 1 ? 'خلية واحدة' : 'خلايا'} من اليمين لليسار`}
+                      </div>
+                    </div>
                   </div>
 
-                  {/* SVG 5x5 Honeycomb Grid */}
+                  {/* SVG 7x7 Connected Honeycomb Grid with Perimeter Borders */}
                   <div className="py-2 overflow-x-auto">
                     <svg
-                      viewBox="0 0 380 300"
-                      className="w-full max-w-md sm:max-w-lg mx-auto h-auto select-none drop-shadow-sm"
+                      viewBox={`0 0 ${BOARD_VB_W} ${BOARD_VB_H}`}
+                      className="w-full max-w-xl mx-auto h-auto select-none drop-shadow-sm"
                       role="region"
-                      aria-label="لوحة خلية الحروف السداسية لساحة البث"
+                      aria-label="لوحة خلية الحروف السداسية لساحة البث المباشر"
                     >
+                      <defs>
+                        <filter id="arenaWinGlow" x="-30%" y="-30%" width="160%" height="160%">
+                          <feGaussianBlur stdDeviation="4" result="blur" />
+                          <feMerge>
+                            <feMergeNode in="blur" />
+                            <feMergeNode in="SourceGraphic" />
+                          </feMerge>
+                        </filter>
+                      </defs>
+
+                      {/* 1. PERIMETER BORDER HEXAGONS (Top, Bottom in Green #0D7C66 / Left, Right in Orange #D97706) */}
+                      {/* Top Border Row (gridRow = 0, cols 0..5) */}
+                      {[0, 1, 2, 3, 4, 5].map((gc) => {
+                        const { cx, cy } = gridHexCenter(0, gc);
+                        const verts = hexVerts(cx, cy, HEX_R - 1.5);
+                        const innerVerts = hexVerts(cx, cy, HEX_R - 7);
+                        const isLeftCorner = gc === 0;
+                        const isRightCorner = gc === 5;
+                        const fillTB = '#0D7C66';
+                        const fillLR = '#D97706';
+
+                        if (isLeftCorner || isRightCorner) {
+                          const leftHalf = [verts[0], verts[5], verts[4], verts[3]];
+                          const rightHalf = [verts[0], verts[1], verts[2], verts[3]];
+                          return (
+                            <g key={`top-${gc}`}>
+                              <polygon
+                                points={pts(leftHalf)}
+                                fill={isLeftCorner ? fillLR : fillTB}
+                                stroke="#151B26"
+                                strokeWidth="2.4"
+                                strokeLinejoin="round"
+                              />
+                              <polygon
+                                points={pts(rightHalf)}
+                                fill={isLeftCorner ? fillTB : fillLR}
+                                stroke="#151B26"
+                                strokeWidth="2.4"
+                                strokeLinejoin="round"
+                              />
+                              <polygon
+                                points={pts(verts)}
+                                fill="none"
+                                stroke="#151B26"
+                                strokeWidth="3"
+                                strokeLinejoin="round"
+                              />
+                            </g>
+                          );
+                        }
+
+                        return (
+                          <g key={`top-${gc}`}>
+                            <polygon
+                              points={pts(verts)}
+                              fill={fillTB}
+                              stroke="#151B26"
+                              strokeWidth="3"
+                              strokeLinejoin="round"
+                            />
+                            <polygon
+                              points={pts(innerVerts)}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.25)"
+                              strokeWidth="1.5"
+                            />
+                            <path
+                              d={`M ${cx - 8} ${cy - 3} L ${cx} ${cy + 6} L ${cx + 8} ${cy - 3}`}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.75)"
+                              strokeWidth="2.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </g>
+                        );
+                      })}
+
+                      {/* Bottom Border Row (gridRow = 6, cols 0..5) */}
+                      {[0, 1, 2, 3, 4, 5].map((gc) => {
+                        const { cx, cy } = gridHexCenter(6, gc);
+                        const verts = hexVerts(cx, cy, HEX_R - 1.5);
+                        const innerVerts = hexVerts(cx, cy, HEX_R - 7);
+                        const isLeftCorner = gc === 0;
+                        const isRightCorner = gc === 5;
+                        const fillTB = '#0D7C66';
+                        const fillLR = '#D97706';
+
+                        if (isLeftCorner || isRightCorner) {
+                          const leftHalf = [verts[0], verts[5], verts[4], verts[3]];
+                          const rightHalf = [verts[0], verts[1], verts[2], verts[3]];
+                          return (
+                            <g key={`bot-${gc}`}>
+                              <polygon
+                                points={pts(leftHalf)}
+                                fill={isLeftCorner ? fillLR : fillTB}
+                                stroke="#151B26"
+                                strokeWidth="2.4"
+                                strokeLinejoin="round"
+                              />
+                              <polygon
+                                points={pts(rightHalf)}
+                                fill={isLeftCorner ? fillTB : fillLR}
+                                stroke="#151B26"
+                                strokeWidth="2.4"
+                                strokeLinejoin="round"
+                              />
+                              <polygon
+                                points={pts(verts)}
+                                fill="none"
+                                stroke="#151B26"
+                                strokeWidth="3"
+                                strokeLinejoin="round"
+                              />
+                            </g>
+                          );
+                        }
+
+                        return (
+                          <g key={`bot-${gc}`}>
+                            <polygon
+                              points={pts(verts)}
+                              fill={fillTB}
+                              stroke="#151B26"
+                              strokeWidth="3"
+                              strokeLinejoin="round"
+                            />
+                            <polygon
+                              points={pts(innerVerts)}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.25)"
+                              strokeWidth="1.5"
+                            />
+                            <path
+                              d={`M ${cx - 8} ${cy + 3} L ${cx} ${cy - 6} L ${cx + 8} ${cy + 3}`}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.75)"
+                              strokeWidth="2.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </g>
+                        );
+                      })}
+
+                      {/* Left & Right Border Columns (gridRow = 1..5, gridCol = 0 and 6) */}
+                      {[1, 2, 3, 4, 5].map((gr) =>
+                        [0, 6].map((gc) => {
+                          const { cx, cy } = gridHexCenter(gr, gc);
+                          const verts = hexVerts(cx, cy, HEX_R - 1.5);
+                          const innerVerts = hexVerts(cx, cy, HEX_R - 7);
+                          const fillLR = '#D97706';
+                          const isLeft = gc === 0;
+                          return (
+                            <g key={`side-${gr}-${gc}`}>
+                              <polygon
+                                points={pts(verts)}
+                                fill={fillLR}
+                                stroke="#151B26"
+                                strokeWidth="3"
+                                strokeLinejoin="round"
+                              />
+                              <polygon
+                                points={pts(innerVerts)}
+                                fill="none"
+                                stroke="rgba(255,255,255,0.25)"
+                                strokeWidth="1.5"
+                              />
+                              <path
+                                d={
+                                  isLeft
+                                    ? `M ${cx - 3} ${cy - 8} L ${cx + 6} ${cy} L ${cx - 3} ${cy + 8}`
+                                    : `M ${cx + 3} ${cy - 8} L ${cx - 6} ${cy} L ${cx + 3} ${cy + 8}`
+                                }
+                                fill="none"
+                                stroke="rgba(255,255,255,0.75)"
+                                strokeWidth="2.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </g>
+                          );
+                        })
+                      )}
+
+                      {/* 2. PLAYABLE 5x5 ARABIC LETTER HEXAGONS (Interlocking into borders!) */}
                       {[0, 1, 2, 3, 4].map((r) =>
                         [0, 1, 2, 3, 4].map((c) => {
                           const idx = r * 5 + c;
                           const letter = boardLetters[idx] || 'أ';
                           const owner = letterOwners[idx];
-                          const { cx, cy } = getArenaHexCenter(r, c);
+                          const isWinCell = winningPath.includes(idx);
+                          const { cx, cy } = gridHexCenter(r + 1, c + 1);
                           const verts = hexVerts(cx, cy, HEX_R - 1.5);
-                          const innerVerts = hexVerts(cx, cy, HEX_R - 6);
+                          const innerVerts = hexVerts(cx, cy, HEX_R - 6.5);
 
                           const fill =
                             owner === 1
                               ? '#0D7C66'
                               : owner === 2
-                              ? '#FF6B4A'
+                              ? '#D97706'
                               : '#F7F4ED';
                           const textFill = owner === 0 ? '#151B26' : '#FFFFFF';
+                          const strokeCol = isWinCell ? '#FBBF24' : '#151B26';
 
                           return (
                             <g
                               key={`arena-hex-${idx}`}
                               onClick={() => selectLetterCell(idx)}
-                              className="cursor-pointer transition-transform duration-150 hover:opacity-80"
+                              className="cursor-pointer transition-transform duration-150 hover:opacity-90"
                               role="button"
                               tabIndex={0}
                               aria-label={`خلية حرف ${letter}`}
+                              filter={isWinCell ? 'url(#arenaWinGlow)' : undefined}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
@@ -1011,8 +1348,8 @@ export const ChatPlayPage: React.FC = () => {
                               <polygon
                                 points={pts(verts)}
                                 fill={fill}
-                                stroke="#151B26"
-                                strokeWidth="2.5"
+                                stroke={strokeCol}
+                                strokeWidth={isWinCell ? '4' : '2.8'}
                                 strokeLinejoin="round"
                               />
                               {owner !== 0 && (
@@ -1025,10 +1362,10 @@ export const ChatPlayPage: React.FC = () => {
                               )}
                               <text
                                 x={cx}
-                                y={cy + 7}
+                                y={cy + 8}
                                 textAnchor="middle"
                                 fill={textFill}
-                                fontSize="22"
+                                fontSize="26"
                                 fontWeight="900"
                                 fontFamily="sans-serif"
                                 className="pointer-events-none select-none"
@@ -1036,10 +1373,10 @@ export const ChatPlayPage: React.FC = () => {
                                 {letter}
                               </text>
                               {owner === 1 && (
-                                <circle cx={cx} cy={cy - 16} r="3" fill="#53FC18" />
+                                <circle cx={cx} cy={cy - 18} r="3.5" fill="#53FC18" />
                               )}
                               {owner === 2 && (
-                                <circle cx={cx} cy={cy - 16} r="3" fill="#FEF08A" />
+                                <circle cx={cx} cy={cy - 18} r="3.5" fill="#FEF08A" />
                               )}
                             </g>
                           );
@@ -1048,9 +1385,14 @@ export const ChatPlayPage: React.FC = () => {
                     </svg>
                   </div>
 
-                  <div className="inline-flex items-center gap-2 rounded-xl bg-[#53FC18]/15 border border-[#151B26]/20 px-4 py-2 text-xs font-bold text-[#0A6656]">
-                    <span className="h-2 w-2 rounded-full bg-[#53FC18] animate-ping" />
-                    <span>انقر على أي حرف في الخلية أعلاه لفتح سؤاله وطرحه على البث والشات فوراً!</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#53FC18]/15 border border-[#151B26]/20 px-4 py-2.5 text-xs font-bold text-[#0A6656]">
+                    <div className="flex items-center gap-2">
+                      <span className="h-2 w-2 rounded-full bg-[#53FC18] animate-ping" />
+                      <span>قاعدة الاتصال: المذيع يربط المسار الرأسي الأخضر ↕ والشات يربط المسار الأفقي البرتقالي ↔</span>
+                    </div>
+                    <span className="text-[#151B26] font-black">
+                      اضغط أي حرف لطرح سؤاله!
+                    </span>
                   </div>
                 </div>
               ) : activeItem ? (
