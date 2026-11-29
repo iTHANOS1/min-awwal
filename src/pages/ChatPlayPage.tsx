@@ -82,6 +82,8 @@ export const ChatPlayPage: React.FC = () => {
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
   const [autoBotActive, setAutoBotActive] = useState(false); // المعاينة التجريبية متوقفة افتراضياً عند وجود شات فعلي
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const isAtBottomRef = useRef(true);
 
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const chatDisconnectRef = useRef<(() => void) | null>(null);
@@ -131,11 +133,31 @@ export const ChatPlayPage: React.FC = () => {
   const winnerBannerRef = useRef(winnerBanner);
   winnerBannerRef.current = winnerBanner;
 
+  const handleChatScroll = () => {
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    // إذا رفع المستخدم لأعلى بأكثر من 50 بكسل، نوقف التمرير التلقائي تماماً ليقرأ براحته
+    const atBottom = distanceFromBottom < 50;
+    isAtBottomRef.current = atBottom;
+    setIsScrolledUp(!atBottom);
+  };
+
+  const scrollToBottom = () => {
+    const el = chatContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    isAtBottomRef.current = true;
+    setIsScrolledUp(false);
+  };
+
   useEffect(() => {
     const el = chatContainerRef.current;
     if (!el) return;
-    // التمرير داخل صندوق الشات فقط لمنع سحب أو تحريك صفحة الموقع ككل
-    el.scrollTop = el.scrollHeight;
+    // التمرير للأسفل فقط إذا كان المستخدم بالأسفل أصلاً، أما إذا رفع فوق فلا ننزله نهائياً
+    if (isAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [chatMessages]);
 
   useEffect(() => {
@@ -853,52 +875,66 @@ export const ChatPlayPage: React.FC = () => {
                 </span>
               </div>
 
-              <div
-                ref={chatContainerRef}
-                className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs bg-[#F7F4ED] overscroll-contain"
-              >
-                {chatMessages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500 font-bold space-y-2">
-                    <Radio className="h-6 w-6 text-[#0D7C66] animate-pulse" />
-                    <div>بانتظار رسائل المشاهدين في شات {platform}...</div>
-                    <div className="text-[11px] text-slate-400">
-                      اكتب في شات البث على Kick لتراها هنا فوراً!
+              <div className="relative flex-1 overflow-hidden">
+                <div
+                  ref={chatContainerRef}
+                  onScroll={handleChatScroll}
+                  className="h-full overflow-y-auto p-4 space-y-2.5 text-xs bg-[#F7F4ED] overscroll-contain [overflow-anchor:none]"
+                >
+                  {chatMessages.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center p-4 text-slate-500 font-bold space-y-2">
+                      <Radio className="h-6 w-6 text-[#0D7C66] animate-pulse" />
+                      <div>بانتظار رسائل المشاهدين في شات {platform}...</div>
+                      <div className="text-[11px] text-slate-400">
+                        اكتب في شات البث على Kick لتراها هنا فوراً!
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  chatMessages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`rounded-xl px-3 py-2 font-medium transition ${
-                        msg.isWinner
-                          ? 'border-2 border-[#0D7C66] bg-[#C4EFE0] text-[#151B26] shadow-[2px_2px_0px_#0D7C66]'
-                          : 'bg-white border border-[#151B26]/10 text-slate-800'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <span
-                          className="font-black text-xs"
-                          style={{ color: msg.color || '#0D7C66' }}
-                        >
-                          {msg.user}
-                        </span>
-                        {msg.platform === 'Kick' && (
-                          <span className="rounded bg-[#151B26] text-[#53FC18] px-1 py-0.2 text-[9px] font-black uppercase">
-                            Kick
+                  ) : (
+                    chatMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`rounded-xl px-3 py-2 font-medium transition ${
+                          msg.isWinner
+                            ? 'border-2 border-[#0D7C66] bg-[#C4EFE0] text-[#151B26] shadow-[2px_2px_0px_#0D7C66]'
+                            : 'bg-white border border-[#151B26]/10 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-0.5">
+                          <span
+                            className="font-black text-xs"
+                            style={{ color: msg.color || '#0D7C66' }}
+                          >
+                            {msg.user}
                           </span>
+                          {msg.platform === 'Kick' && (
+                            <span className="rounded bg-[#151B26] text-[#53FC18] px-1 py-0.2 text-[9px] font-black uppercase">
+                              Kick
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="text-slate-800 break-words leading-relaxed">{msg.text}</div>
+
+                        {msg.isWinner && (
+                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-[#0D7C66] px-2 py-0.5 text-[10px] font-black text-white">
+                            <CheckCircle2 className="h-3 w-3" />
+                            أسرع جواب صحيح في الشات!
+                          </div>
                         )}
                       </div>
+                    ))
+                  )}
+                </div>
 
-                      <div className="text-slate-800 break-words leading-relaxed">{msg.text}</div>
-
-                      {msg.isWinner && (
-                        <div className="mt-1 inline-flex items-center gap-1 rounded bg-[#0D7C66] px-2 py-0.5 text-[10px] font-black text-white">
-                          <CheckCircle2 className="h-3 w-3" />
-                          أسرع جواب صحيح في الشات!
-                        </div>
-                      )}
-                    </div>
-                  ))
+                {isScrolledUp && (
+                  <button
+                    type="button"
+                    onClick={scrollToBottom}
+                    className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full border border-[#151B26] bg-[#0D7C66] text-white px-3 py-1 text-[11px] font-black shadow-[2px_2px_0px_#151B26] flex items-center gap-1.5 animate-bounce hover:bg-[#0A6656] transition z-10"
+                  >
+                    <span>رسائل جديدة بالأسفل</span>
+                    <span>↓</span>
+                  </button>
                 )}
               </div>
 
