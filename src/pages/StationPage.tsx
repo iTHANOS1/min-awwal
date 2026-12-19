@@ -14,7 +14,14 @@ import {
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
-import { QABoardArt, LettersHexArt, MafiaCardArt } from '../components/GameCardArt';
+import {
+  QABoardArt,
+  LettersHexArt,
+  MafiaCardArt,
+  BoxOfLiesArt,
+  OutsiderArt,
+  BombRaceArt,
+} from '../components/GameCardArt';
 import { CatalogCoverArt } from '../components/CatalogCoverArt';
 import { ALL_CATALOGS, TOTAL_REAL_QUESTIONS, type MinAwwalCatalog } from '../data/catalogs';
 import { useApp } from '../context/AppContext';
@@ -76,6 +83,36 @@ export const StationPage: React.FC = () => {
       to: '/games/mafia/play',
       btnClass: 'btn-mint',
       art: <MafiaCardArt />,
+    },
+    {
+      id: 'lies',
+      title: 'صندوق الأكاذيب (جديد 🔥)',
+      subtitle: 'تأليف أكاذيب ذكية · ٢–١٠ لاعبين · بدون هوست منفصل',
+      cost: 'مجاني بالغرف',
+      desc: 'تظهر حقيقة صادمة ينقصها فراغ — اكتب كذبة مقنعة لتخدع بها أصحابك وتجمع النقاط، الكل يلعب من جواله!',
+      to: '/games/lies/play',
+      btnClass: 'btn-coral',
+      art: <BoxOfLiesArt />,
+    },
+    {
+      id: 'outsider',
+      title: 'من برا السالفة؟ (جديد 🔥)',
+      subtitle: '١٠ تصنيفات · تشفير E2EE 🔐 · ٣–١٢ لاعب',
+      cost: 'مجاني بالغرف',
+      desc: 'الكل يستلم نفس الكلمة السرية عدا واحد «برا السالفة»! ناقشوا وصوّتوا، وإذا انكشف يملك فرصة خطف الفوز.',
+      to: '/games/outsider/play',
+      btnClass: 'btn-mint',
+      art: <OutsiderArt />,
+    },
+    {
+      id: 'bomb',
+      title: 'سباق القنبلة (جديد 🔥)',
+      subtitle: 'فتيل سري مشتعل · بطاقات تخريب 🔄 · ٢–١٢ لاعب',
+      cost: 'مجاني بالغرف',
+      desc: 'اكتب كلمة توافق الشرط ومرّر القنبلة قبل ما تنفجر في يدك! مع بطاقة عكس الاتجاه وتغيير التحدي.',
+      to: '/games/bomb/play',
+      btnClass: 'btn-lavender',
+      art: <BombRaceArt />,
     },
   ];
 

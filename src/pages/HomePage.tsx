@@ -20,7 +20,14 @@ import {
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
-import { QABoardArt, LettersHexArt, MafiaCardArt } from '../components/GameCardArt';
+import {
+  QABoardArt,
+  LettersHexArt,
+  MafiaCardArt,
+  BoxOfLiesArt,
+  OutsiderArt,
+  BombRaceArt,
+} from '../components/GameCardArt';
 import { CatalogCoverArt } from '../components/CatalogCoverArt';
 import { PassPackageCard } from '../components/PassPackageCard';
 import {
@@ -71,6 +78,42 @@ const GAMES_SHOWCASE = [
     path: '/games/mafia/play',
     art: <MafiaCardArt />,
   },
+  {
+    id: 'lies',
+    title: 'صندوق الأكاذيب 🎭',
+    subtitle: 'تحدّي التضليل · جديد 🔥',
+    players: 'ملتي بلاير ٢–١٠ لاعبين 🌐 · بدون هوست منفصل',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-coral',
+    description:
+      'اكتب كذبة مقنعة تكمل حقيقة مدهشة لتخدع أصدقاءك وتكسب +٥٠٠ نقطة عن كل شخص يصدقك، و+١٠٠٠ لاكتشاف الحقيقة!',
+    path: '/games/lies/play',
+    art: <BoxOfLiesArt />,
+  },
+  {
+    id: 'outsider',
+    title: 'من برا السالفة؟ 🕵️‍♂️',
+    subtitle: 'المندسّ السري · جديد 🔥',
+    players: 'ملتي بلاير ٣–١٢ لاعباً 🌐 · تشفير E2EE 🔐',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-mint',
+    description:
+      'الكل يعرف السالفة ما عدا المندسّ! استجوبوا بعض واكشفوه — ولو انكشف يملك فرصة خطف الفوز إذا خمّن الكلمة من ٦ خيارات.',
+    path: '/games/outsider/play',
+    art: <OutsiderArt />,
+  },
+  {
+    id: 'bomb',
+    title: 'سباق القنبلة 💣',
+    subtitle: 'سرعة وتحدّي · جديد 🔥',
+    players: 'ملتي بلاير ٢–١٢ لاعباً 🌐 · عكس الدور 🔄',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-lavender',
+    description:
+      'فتيل سري مشتعل ينتقل بين شاشاتكم مع كل كلمة صحيحة! استخدم بطاقات عكس الاتجاه وتغيير التحدي قبل أن تنفجر القنبلة بيدك!',
+    path: '/games/bomb/play',
+    art: <BombRaceArt />,
+  },
 ];
 
 const MOOD_PICKS: Record<string, { gameId: string; label: string; tip: string; path: string }> = {
@@ -91,6 +134,24 @@ const MOOD_PICKS: Record<string, { gameId: string; label: string; tip: string; p
     label: 'خداع وتحقيق',
     tip: 'ليلة الشك (المافيا) — ٤ إلى ١٦ لاعباً مع كشف أدوار سري و٨ أدوار وتصويت ناري!',
     path: '/games/mafia/play',
+  },
+  bluff: {
+    gameId: 'lies',
+    label: 'تأليف أكاذيب 🎭',
+    tip: 'صندوق الأكاذيب — لعبة مبتكرة جديدة بدون مذيع منفصل: ألّف أكاذيب مضحكة تخدع بها أصحابك!',
+    path: '/games/lies/play',
+  },
+  outsider: {
+    gameId: 'outsider',
+    label: 'كشف المندسّ 🕵️‍♂️',
+    tip: 'من برا السالفة؟ — ١٠ تصنيفات سعودية وعالمية بتوزيع مشفّر وفرصة خطف الفوز الأخيرة!',
+    path: '/games/outsider/play',
+  },
+  bomb: {
+    gameId: 'bomb',
+    label: 'قنبلة وسرعة 💣',
+    tip: 'سباق القنبلة — فكّر بسرعة ومرّر القنبلة بكلمات متجددة وبطاقات عكس الدور!',
+    path: '/games/bomb/play',
   },
   stream: {
     gameId: 'chat',
@@ -261,7 +322,7 @@ export const HomePage: React.FC = () => {
 
               <p className="max-w-xl text-xs sm:text-sm font-semibold leading-relaxed text-[#D6CEE8]">
                 درجات لونية هادئة بدون بياض ساطع — مريحة للعين في اللعب الطويل على التلفزيون أو الجوال،
-                مع تنقّل جانبي سريع و٣ ألعاب جماعية وتحدّي الصور!
+                مع تنقّل جانبي سريع و٦ ألعاب جماعية (بينها ٣ ألعاب مبتكرة جديدة!) وتحدّي الصور!
               </p>
             </div>
 

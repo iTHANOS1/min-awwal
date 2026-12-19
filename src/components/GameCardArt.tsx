@@ -255,3 +255,167 @@ export const MafiaCardArt: React.FC = () => (
     </span>
   </div>
 );
+
+export const BoxOfLiesArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#FEF3DC] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="صندوق الأكاذيب — تحدّي التضليل الذكي في منصة من أول"
+    >
+      <defs>
+        <pattern id="liesDots" width="14" height="14" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.5" fill="#B45309" opacity="0.18" />
+        </pattern>
+      </defs>
+      <rect width="420" height="220" fill="#FEF3DC" />
+      <rect width="420" height="220" fill="url(#liesDots)" />
+
+      {/* Truth Card (Right) */}
+      <g transform="translate(248 34) rotate(9)">
+        <rect x="4" y="4" width="108" height="72" rx="12" fill="#151B26" />
+        <rect x="0" y="0" width="108" height="72" rx="12" fill="#C4EFE0" stroke="#151B26" strokeWidth="2.8" />
+        <text x="54" y="30" textAnchor="middle" fill="#064E3B" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="16">
+          الحقيقة ✓
+        </text>
+        <text x="54" y="54" textAnchor="middle" fill="#0D7C66" fontFamily="Alexandria, sans-serif" fontWeight="800" fontSize="13">
+          +1000 نقطة
+        </text>
+      </g>
+
+      {/* Bluff Lie Card (Left) */}
+      <g transform="translate(56 42) rotate(-10)">
+        <rect x="4" y="4" width="112" height="72" rx="12" fill="#151B26" />
+        <rect x="0" y="0" width="112" height="72" rx="12" fill="#D6452D" stroke="#151B26" strokeWidth="2.8" />
+        <text x="56" y="30" textAnchor="middle" fill="#FFFFFF" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="16">
+          كذبة مقنعة!
+        </text>
+        <text x="56" y="54" textAnchor="middle" fill="#FEF3DC" fontFamily="Alexandria, sans-serif" fontWeight="800" fontSize="12">
+          +500 لكل منخدع
+        </text>
+      </g>
+
+      {/* Center Mystery Crate Box */}
+      <g transform="translate(148 92)">
+        <rect x="6" y="6" width="124" height="96" rx="16" fill="#151B26" />
+        <rect x="0" y="0" width="124" height="96" rx="16" fill="#5B21B6" stroke="#151B26" strokeWidth="3" />
+        <rect x="0" y="0" width="124" height="24" rx="12" fill="#7C3AED" stroke="#151B26" strokeWidth="2.6" />
+        <text x="62" y="70" textAnchor="middle" fill="#F4C95D" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="42">
+          ؟!
+        </text>
+      </g>
+    </svg>
+
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#151B26] bg-[#B45309] px-3 py-1 text-[11px] font-black text-white shadow-[2px_2px_0px_#151B26]">
+      جديد مبتكر · بدون هوست منفصل 🔥
+    </span>
+  </div>
+);
+
+export const OutsiderArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#D1F2E6] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="من برا السالفة؟ — كشف المندس في المجلس"
+    >
+      <defs>
+        <pattern id="outDots" width="14" height="14" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.5" fill="#0D7C66" opacity="0.2" />
+        </pattern>
+      </defs>
+      <rect width="420" height="220" fill="#D1F2E6" />
+      <rect width="420" height="220" fill="url(#outDots)" />
+
+      {/* 3 Knowing Cards */}
+      {[
+        { x: 46, y: 58, rot: -10, txt: 'الكبسة' },
+        { x: 146, y: 46, rot: 0, txt: 'الكبسة' },
+        { x: 246, y: 58, rot: 10, txt: 'الكبسة' },
+      ].map((c, i) => (
+        <g key={i} transform={`translate(${c.x} ${c.y}) rotate(${c.rot})`}>
+          <rect x="4" y="4" width="76" height="106" rx="12" fill="#151B26" />
+          <rect x="0" y="0" width="76" height="106" rx="12" fill="#FFFDF8" stroke="#151B26" strokeWidth="2.8" />
+          <rect x="0" y="0" width="76" height="24" rx="10" fill="#0D7C66" stroke="#151B26" strokeWidth="2.4" />
+          <text x="38" y="16" textAnchor="middle" fill="#FFFFFF" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="10">
+            داخل السالفة
+          </text>
+          <text x="38" y="66" textAnchor="middle" fill="#151B26" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="16">
+            {c.txt}
+          </text>
+        </g>
+      ))}
+
+      {/* Outsider Card Standing Out */}
+      <g transform="translate(304 82) rotate(12)">
+        <rect x="5" y="5" width="82" height="110" rx="13" fill="#151B26" />
+        <rect x="0" y="0" width="82" height="110" rx="13" fill="#D6452D" stroke="#151B26" strokeWidth="3" />
+        <text x="41" y="48" textAnchor="middle" fill="#FFFFFF" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="34">
+          ؟
+        </text>
+        <text x="41" y="84" textAnchor="middle" fill="#FEF3DC" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="11">
+          برا السالفة!
+        </text>
+      </g>
+    </svg>
+
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#151B26] bg-[#0D7C66] px-3 py-1 text-[11px] font-black text-white shadow-[2px_2px_0px_#151B26]">
+      ١٠ تصنيفات · تشفير سري E2EE 🔐
+    </span>
+  </div>
+);
+
+export const BombRaceArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#1E1730] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="سباق القنبلة — سرعة الكلمات والبطاقات"
+    >
+      <defs>
+        <pattern id="bombDots" width="14" height="14" patternUnits="userSpaceOnUse">
+          <circle cx="3" cy="3" r="1.4" fill="#F4C95D" opacity="0.2" />
+        </pattern>
+      </defs>
+      <rect width="420" height="220" fill="#1B162A" />
+      <rect width="420" height="220" fill="url(#bombDots)" />
+
+      {/* Center Bomb */}
+      <circle cx="210" cy="126" r="56" fill="#0E0B17" stroke="#F4C95D" strokeWidth="3.2" />
+      <circle cx="210" cy="126" r="46" fill="#D6452D" stroke="#0E0B17" strokeWidth="2.8" />
+      <rect x="192" y="58" width="36" height="18" rx="6" fill="#F4C95D" stroke="#0E0B17" strokeWidth="2.6" />
+      <path d="M210 58C210 42 232 38 242 26" stroke="#F4C95D" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="246" cy="24" r="8" fill="#10D9A3" stroke="#0E0B17" strokeWidth="2" />
+      <text x="210" y="136" textAnchor="middle" fill="#FFFFFF" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="26">
+        بوم!
+      </text>
+
+      {/* Sabotage Chips */}
+      <g transform="translate(36 86) rotate(-10)">
+        <rect x="0" y="0" width="90" height="42" rx="10" fill="#10D9A3" stroke="#0E0B17" strokeWidth="2.6" />
+        <text x="45" y="26" textAnchor="middle" fill="#0A1F1C" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="13">
+          عكس الدور 🔄
+        </text>
+      </g>
+      <g transform="translate(292 88) rotate(11)">
+        <rect x="0" y="0" width="92" height="42" rx="10" fill="#F4C95D" stroke="#0E0B17" strokeWidth="2.6" />
+        <text x="46" y="26" textAnchor="middle" fill="#151B26" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="13">
+          حرف إجباري ⚡
+        </text>
+      </g>
+    </svg>
+
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#0E0B17] bg-[#D6452D] px-3 py-1 text-[11px] font-black text-white shadow-[2px_2px_0px_#F4C95D]">
+      سرعة وحماس · مجاناً بالرابط ⚡
+    </span>
+  </div>
+);

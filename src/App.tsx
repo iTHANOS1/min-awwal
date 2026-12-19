@@ -7,6 +7,9 @@ import { HowToPlayPage } from './pages/HowToPlayPage';
 import { QAGamePage } from './pages/QAGamePage';
 import { LettersGamePage } from './pages/LettersGamePage';
 import { MafiaGamePage } from './pages/MafiaGamePage';
+import { BoxOfLiesPage } from './pages/BoxOfLiesPage';
+import { OutsiderGamePage } from './pages/OutsiderGamePage';
+import { BombGamePage } from './pages/BombGamePage';
 import { ChatPlayPage } from './pages/ChatPlayPage';
 import { MyGamesPage } from './pages/MyGamesPage';
 import { TopUpPage } from './pages/TopUpPage';
@@ -46,6 +49,9 @@ export function App() {
         <Route path="/games/qa/play" element={<QAGamePage />} />
         <Route path="/games/letters/play" element={<LettersGamePage />} />
         <Route path="/games/mafia/play" element={<MafiaGamePage />} />
+        <Route path="/games/lies/play" element={<BoxOfLiesPage />} />
+        <Route path="/games/outsider/play" element={<OutsiderGamePage />} />
+        <Route path="/games/bomb/play" element={<BombGamePage />} />
         <Route path="/chat-play" element={<ChatPlayPage />} />
         <Route path="/chat-play/*" element={<ChatPlayPage />} />
         <Route path="/mygames" element={<MyGamesPage />} />
