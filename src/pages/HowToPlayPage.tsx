@@ -33,13 +33,16 @@ export const HowToPlayPage: React.FC = () => {
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
             {HOW_TO_PLAY_GAMES.map((game) => (
-              <a
+              <button
                 key={game.id}
-                href={`#${game.id}`}
-                className="btn-ghost-arena rounded-xl px-4 py-2 text-xs sm:text-sm font-black"
+                type="button"
+                onClick={() => {
+                  document.getElementById(game.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="btn-ghost-arena interactive-pill rounded-xl px-4 py-2 text-xs sm:text-sm font-black"
               >
                 {game.title}
-              </a>
+              </button>
             ))}
           </div>
         </div>

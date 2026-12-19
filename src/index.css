@@ -166,7 +166,6 @@ body.has-right-sidebar {
   transition:
     transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
     box-shadow 0.18s ease,
-    background-color 0.16s ease,
     border-color 0.16s ease;
 }
 
@@ -336,7 +335,7 @@ html:not(.dark) .bg-\[\#FFFDF8\] {
   color: #1A1526;
   border: 2px solid #1E1730;
   box-shadow: 3px 3px 0px #1E1730;
-  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease, background-color 0.14s ease;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
 }
 
 .btn-ghost-arena:hover {
