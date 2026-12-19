@@ -785,6 +785,10 @@ export const OutsiderGamePage: React.FC = () => {
     playMode === 'online' && networkRole === 'guest' && guestPublic ? guestPublic.hints : hints;
   const viewVotedIds =
     playMode === 'online' && networkRole === 'guest' && guestPublic ? guestPublic.votedPlayerIds : Object.keys(votesMap);
+  const viewVoteTallies =
+    playMode === 'online' && networkRole === 'guest' && guestPublic
+      ? guestPublic.voteTallies
+      : computeVoteTallies(votesMap);
   const viewOutsiderIds =
     playMode === 'online' && networkRole === 'guest' && guestPublic ? guestPublic.outsiderPlayerIds : outsiderIds;
   const viewOutsiderChoices =
@@ -1336,8 +1340,13 @@ export const OutsiderGamePage: React.FC = () => {
                 .sort((a, b) => b.score - a.score)
                 .map((p) => (
                   <div key={p.id} className="rounded-xl border-2 border-[#151B26] bg-[#FAF6EE] p-3">
-                    <div className="font-display text-sm font-black">{p.name}</div>
+                    <div className="font-display text-sm font-black text-[#151B26]">{p.name}</div>
                     <div className="text-xs font-black text-[#0D7C66] mt-1">{p.score} نقطة</div>
+                    {(viewVoteTallies[p.id] ?? 0) > 0 && (
+                      <div className="text-[10px] font-bold text-[#B93822] mt-0.5">
+                        أصوات ضده: {viewVoteTallies[p.id]}
+                      </div>
+                    )}
                   </div>
                 ))}
             </div>

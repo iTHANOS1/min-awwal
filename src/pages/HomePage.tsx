@@ -27,6 +27,9 @@ import {
   BoxOfLiesArt,
   OutsiderArt,
   BombRaceArt,
+  SpectrumScaleArt,
+  WhoAmIArt,
+  CodeRadarArt,
 } from '../components/GameCardArt';
 import { CatalogCoverArt } from '../components/CatalogCoverArt';
 import { PassPackageCard } from '../components/PassPackageCard';
@@ -114,6 +117,42 @@ const GAMES_SHOWCASE = [
     path: '/games/bomb/play',
     art: <BombRaceArt />,
   },
+  {
+    id: 'scale',
+    title: 'مقياس الطيف 🎯',
+    subtitle: 'حدس ومشاعر · جديد ⚡',
+    players: 'ملتي بلاير ٢–١٢ لاعباً 🌐 · مؤشر سري 🔐',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-mint',
+    description:
+      'يستلم الدليل موضعاً سرياً بين صفتين متضادتين ويكتب تلميحاً ذكياً — والبقية يحرّكون الإبرة على شاشاتهم لأقرب نقطة!',
+    path: '/games/scale/play',
+    art: <SpectrumScaleArt />,
+  },
+  {
+    id: 'whoami',
+    title: 'مين أنا؟ 🪪',
+    subtitle: 'بطاقة جبهة سريّة · جديد ⚡',
+    players: 'ملتي بلاير ٢–١٢ لاعباً 🌐 · تشفير E2EE 🔐',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-coral',
+    description:
+      'بطاقة على جبهتك يراها كل أصحابك عداك تماماً! اسألهم نعم أو لا، التقط التلميحات، واخطف الفوز بتخمين هويتك من ٦ خيارات!',
+    path: '/games/whoami/play',
+    art: <WhoAmIArt />,
+  },
+  {
+    id: 'radar',
+    title: 'رادار الشفرة 🛰️',
+    subtitle: 'شفرات وتحدّي فرق · جديد ⚡',
+    players: 'فريقين أو تعاوني ٣–١٢ لاعباً 🌐 · مفتاح سري 🔐',
+    cost: 'مجاني بالغرف',
+    btnClass: 'btn-lavender',
+    description:
+      '١٦ كلمة عربية ومفتاح سري لقادة الفرق! اربط عدة كلمات بشفرة من كلمة واحدة وتفادَ القنبلة القاتلة، أو العبوا مهمة تعاونية!',
+    path: '/games/radar/play',
+    art: <CodeRadarArt />,
+  },
 ];
 
 const MOOD_PICKS: Record<string, { gameId: string; label: string; tip: string; path: string }> = {
@@ -152,6 +191,24 @@ const MOOD_PICKS: Record<string, { gameId: string; label: string; tip: string; p
     label: 'قنبلة وسرعة 💣',
     tip: 'سباق القنبلة — فكّر بسرعة ومرّر القنبلة بكلمات متجددة وبطاقات عكس الدور!',
     path: '/games/bomb/play',
+  },
+  scale: {
+    gameId: 'scale',
+    label: 'حدس ومقياس 🎯',
+    tip: 'مقياس الطيف — اقرأ عقول أصحابك من تلميح واحد واضبط المؤشر نحو الهدف السري!',
+    path: '/games/scale/play',
+  },
+  whoami: {
+    gameId: 'whoami',
+    label: 'بطاقة جبهة 🪪',
+    tip: 'مين أنا؟ — كل لاعب يرى بطاقات الجميع عدا بطاقته، مع أزرار نعم/لا وتخمين ذكي!',
+    path: '/games/whoami/play',
+  },
+  radar: {
+    gameId: 'radar',
+    label: 'شفرات وتعاون 🛰️',
+    tip: 'رادار الشفرة — فكّك الكلمات الـ ١٦ بتلميحات القائد السرية في وضع الفريقين أو المهمة التعاونية!',
+    path: '/games/radar/play',
   },
   stream: {
     gameId: 'chat',
@@ -322,7 +379,7 @@ export const HomePage: React.FC = () => {
 
               <p className="max-w-xl text-xs sm:text-sm font-semibold leading-relaxed text-[#D6CEE8]">
                 درجات لونية هادئة بدون بياض ساطع — مريحة للعين في اللعب الطويل على التلفزيون أو الجوال،
-                مع تنقّل جانبي سريع و٦ ألعاب جماعية (بينها ٣ ألعاب مبتكرة جديدة!) وتحدّي الصور!
+                مع تنقّل جانبي سريع و٩ ألعاب جماعية (بينها ٦ ألعاب مبتكرة جديدة!) وتحدّي الصور!
               </p>
             </div>
 
@@ -338,7 +395,7 @@ export const HomePage: React.FC = () => {
               <Link
                 to="/catalogs?filter=photos"
                 onClick={() => playTone('click')}
-                className="interactive-pill inline-flex items-center gap-2 rounded-xl border-2 border-[#0E0B17] bg-[#EDE8F5] dark:bg-[#251E38] px-4 py-3.5 text-xs sm:text-sm font-black text-[#1B162A] dark:text-[#F3EFFA] shadow-[4px_4px_0px_#0E0B17] hover:bg-[#DDD6FE] dark:hover:bg-[#31284B] transition"
+                className="btn-ghost-arena interactive-pill inline-flex items-center gap-2 rounded-xl px-4 py-3.5 text-xs sm:text-sm font-black"
               >
                 <Camera className="h-4 w-4 text-[#5B21B6] dark:text-[#C4B5FD]" />
                 <span>تحدّي الصور</span>
@@ -369,7 +426,7 @@ export const HomePage: React.FC = () => {
                         </span>
                       </div>
                       <div className="mt-1.5 flex items-baseline gap-2">
-                        <h3 className="font-display text-2xl font-black text-[#1A1526] group-hover:text-[#5B21B6] dark:group-hover:text-[#C4B5FD] transition">
+                        <h3 className="font-display text-2xl font-black text-[#1A1526] group-hover:text-[#5B21B6] dark:group-hover:text-[#C4B5FD]">
                           {game.title}
                         </h3>
                         <span className="text-xs font-black text-[#D6452D] dark:text-[#FF826C]">

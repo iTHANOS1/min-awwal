@@ -567,6 +567,7 @@ html.dark .bg-white\/80 {
 
 html.dark .bg-\[\#C4EFE0\],
 html.dark .bg-\[\#E6F7F2\],
+html.dark .bg-\[\#D1F2E6\],
 html.dark .bg-emerald-50,
 html.dark .bg-emerald-100,
 html.dark .bg-teal-50,
@@ -578,6 +579,7 @@ html.dark .bg-teal-100 {
 
 html.dark .bg-\[\#C4EFE0\] *,
 html.dark .bg-\[\#E6F7F2\] *,
+html.dark .bg-\[\#D1F2E6\] *,
 html.dark .bg-emerald-50 *,
 html.dark .bg-emerald-100 * {
   color: #6EE7B7 !important;
@@ -587,6 +589,16 @@ html.dark .bg-\[\#C4B5FD\] {
   background-color: #3B2270 !important;
   color: #EDE9FE !important;
   border-color: #A78BFA !important;
+}
+
+html.dark .bg-\[\#D6CEE8\] {
+  background-color: #2F254A !important;
+  color: #EDE9FE !important;
+  border-color: #8B5CF6 !important;
+}
+
+html.dark .bg-\[\#D6CEE8\] * {
+  color: #EDE9FE !important;
 }
 
 html.dark .bg-\[\#F7F4ED\],
@@ -629,6 +641,7 @@ html.dark .bg-red-100,
 html.dark .bg-orange-50,
 html.dark .bg-orange-100,
 html.dark .bg-\[\#FDECE8\],
+html.dark .bg-\[\#FBE5D2\],
 html.dark .bg-\[\#FEE2E2\] {
   background-color: #3B1822 !important;
   color: #FDA4AF !important;
@@ -639,7 +652,8 @@ html.dark .bg-rose-50 *,
 html.dark .bg-rose-100 *,
 html.dark .bg-red-50 *,
 html.dark .bg-red-100 *,
-html.dark .bg-\[\#FDECE8\] * {
+html.dark .bg-\[\#FDECE8\] *,
+html.dark .bg-\[\#FBE5D2\] * {
   color: #FDA4AF !important;
 }
 
@@ -705,6 +719,14 @@ html.dark .text-amber-900 {
 html.dark .btn-mint-bright,
 html.dark .btn-mint-bright * {
   color: #0B1E1A !important;
+}
+
+/* Keep solid gold badges & inline pastel accent pills crisp dark-ink even in Dark Mode */
+html.dark .bg-\[\#F4C95D\],
+html.dark .bg-\[\#F4C95D\] *,
+html.dark .how-accent-pill,
+html.dark .how-accent-pill * {
+  color: #151B26 !important;
 }
 
 html.dark .border-\[\#151B26\],

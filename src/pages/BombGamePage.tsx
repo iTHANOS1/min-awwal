@@ -398,7 +398,7 @@ export const BombGamePage: React.FC = () => {
       const senderP = (st.players as BombPlayer[]).find((p) => p.clientId === env.senderId);
       if (!senderP || senderP.id !== st.holderPlayerId) return;
       const cleanW = (word || '').trim();
-      if (!cleanW) return;
+      if (cleanW.length < 2) return;
       const dup = (st.wordChain as BombWordEntry[]).some(
         (w) => w.word.toLowerCase() === cleanW.toLowerCase()
       );
@@ -406,6 +406,20 @@ export const BombGamePage: React.FC = () => {
         return;
       }
       passBombToNext(st.players, st.holderPlayerId, st.direction, cleanW, senderP.name);
+      return;
+    }
+
+    if (env.type === 'BOMB_CHALLENGE_RETURN' && st.phase === 'playing') {
+      // Allow opponents to flag suspicious/duplicate/invalid last word, returning bomb to previous speaker
+      const curChain: BombWordEntry[] = st.wordChain || [];
+      if (curChain.length === 0) return;
+      const lastEntry = curChain[curChain.length - 1];
+      const culprit = (st.players as BombPlayer[]).find((p) => p.name === lastEntry.playerName && p.hearts > 0);
+      if (!culprit || culprit.id === st.holderPlayerId) return;
+      setHolderPlayerId(culprit.id);
+      setWordChain(curChain.slice(0, -1));
+      playTone('wrong');
+      showToast(`❌ تم الاعتراض على «${lastEntry.word}» — رجعت القنبلة لـ «${culprit.name}»!`, 'warning');
       return;
     }
 
@@ -647,7 +661,11 @@ export const BombGamePage: React.FC = () => {
   const submitBombWord = (e?: React.FormEvent, verbalWord?: string) => {
     e?.preventDefault();
     const cleanW = (verbalWord || wordInput).trim();
-    if (!cleanW) return;
+    if (!verbalWord && cleanW.length < 2) {
+      showToast('اكتب كلمة حقيقية من حرفين على الأقل!', 'warning');
+      playTone('wrong');
+      return;
+    }
     if (!verbalWord && viewWordChain.some((w) => w.word.toLowerCase() === cleanW.toLowerCase())) {
       showToast('هذه الكلمة قيلت للتو! اكتب كلمة أخرى بسرعة!', 'warning');
       playTone('wrong');
@@ -991,7 +1009,31 @@ export const BombGamePage: React.FC = () => {
               {/* Live Word Chain & Hearts Row */}
               <div className="pt-3 border-t border-[#151B26]/10 grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <div className="text-xs font-black text-slate-500 mb-2">سلسلة الكلمات المرسلة</div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-black text-slate-500">سلسلة الكلمات المرسلة</span>
+                    {viewWordChain.length > 0 && !isMyBombTurn && playMode === 'online' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (networkRole === 'host') {
+                            const lastEntry = wordChain[wordChain.length - 1];
+                            const culprit = players.find((p) => p.name === lastEntry?.playerName && p.hearts > 0);
+                            if (culprit && culprit.id !== holderPlayerId) {
+                              setHolderPlayerId(culprit.id);
+                              setWordChain(wordChain.slice(0, -1));
+                              playTone('wrong');
+                              showToast(`❌ تم الاعتراض على «${lastEntry.word}» — رجعت القنبلة لـ «${culprit.name}»!`, 'warning');
+                            }
+                          } else {
+                            channelRef.current?.send('BOMB_CHALLENGE_RETURN', {}, 'guest');
+                          }
+                        }}
+                        className="rounded-lg border border-[#D6452D] bg-[#FDECE8] px-2.5 py-0.5 text-[10px] font-black text-[#B93822] hover:bg-[#D6452D] hover:text-white transition"
+                      >
+                        اعترض على الكلمة ❌
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {viewWordChain.length === 0 ? (
                       <span className="text-[11px] font-bold text-slate-400">لم تُرسل كلمة بعد...</span>

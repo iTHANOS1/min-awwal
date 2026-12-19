@@ -202,6 +202,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [state.darkMode]);
 
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      try {
+        const next = JSON.parse(e.newValue) as Partial<PersistedState>;
+        setState((prev) => {
+          const nextDark = next.darkMode ?? false;
+          const nextSound = next.soundEnabled ?? prev.soundEnabled;
+          if (nextDark === prev.darkMode && nextSound === prev.soundEnabled) return prev;
+          return { ...prev, darkMode: nextDark, soundEnabled: nextSound };
+        });
+      } catch {
+        // ignore storage parse issues
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const toggleDarkMode = useCallback(() => {
     setState((prev) => ({ ...prev, darkMode: !prev.darkMode }));
   }, []);

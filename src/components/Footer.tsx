@@ -48,6 +48,9 @@ export const Footer: React.FC = () => {
               <li><Link to="/games/lies/play" className="hover:text-[#7CE3C6] transition">صندوق الأكاذيب (جديد)</Link></li>
               <li><Link to="/games/outsider/play" className="hover:text-[#7CE3C6] transition">من برا السالفة؟ (جديد)</Link></li>
               <li><Link to="/games/bomb/play" className="hover:text-[#7CE3C6] transition">سباق القنبلة (جديد)</Link></li>
+              <li><Link to="/games/scale/play" className="hover:text-[#7CE3C6] transition">مقياس الطيف 🎯 (جديد)</Link></li>
+              <li><Link to="/games/whoami/play" className="hover:text-[#7CE3C6] transition">مين أنا؟ 🪪 (جديد)</Link></li>
+              <li><Link to="/games/radar/play" className="hover:text-[#7CE3C6] transition">رادار الشفرة 🛰️ (جديد)</Link></li>
               <li><Link to="/catalogs" className="hover:text-[#7CE3C6] transition">مكتبة الـ ٧١ كتالوج</Link></li>
               <li><Link to="/chat-play" className="hover:text-[#7CE3C6] transition">ساحة البث المباشر</Link></li>
             </ul>

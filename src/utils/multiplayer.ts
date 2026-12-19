@@ -5,7 +5,15 @@
  * مع تشفير طرف إلى طرف (ECDH P-256 + AES-GCM) لحماية الأدوار السرية في لعبة المافيا.
  */
 
-export type MultiplayerGameType = 'mafia' | 'letters' | 'lies' | 'outsider' | 'bomb';
+export type MultiplayerGameType =
+  | 'mafia'
+  | 'letters'
+  | 'lies'
+  | 'outsider'
+  | 'bomb'
+  | 'scale'
+  | 'whoami'
+  | 'radar';
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 export type BrokerId = 'e' | 'h';
 

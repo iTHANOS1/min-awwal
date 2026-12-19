@@ -115,6 +115,7 @@ export const BoxOfLiesPage: React.FC = () => {
   // Local device step-by-step inputs & online inputs
   const [localInputIdx, setLocalInputIdx] = useState(0);
   const [myLieText, setMyLieText] = useState('');
+  const [mySubmittedLieNorm, setMySubmittedLieNorm] = useState('');
   const [guestPublicState, setGuestPublicState] = useState<LiesPublicState | null>(null);
 
   const channelRef = useRef<RoomChannel | null>(null);
@@ -496,6 +497,7 @@ export const BoxOfLiesPage: React.FC = () => {
           setGuestSynced(true);
           if (prev?.phase !== incoming.phase) {
             setMyLieText('');
+            if (incoming.phase === 'writing') setMySubmittedLieNorm('');
             if (incoming.phase === 'reveal') playTone('win');
             else if (incoming.phase === 'voting') playTone('buzzer');
           }
@@ -665,6 +667,7 @@ export const BoxOfLiesPage: React.FC = () => {
       return;
     }
     playTone('correct');
+    setMySubmittedLieNorm(normTxt(clean));
     if (networkRole === 'host') {
       const hostP = players.find((p) => p.clientId === tabClientId);
       if (!hostP) return;
@@ -1179,21 +1182,39 @@ export const BoxOfLiesPage: React.FC = () => {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {viewOptions.map((opt, idx) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => submitVote(opt.id)}
-                    className="rounded-2xl border-2 border-[#151B26] bg-white p-5 text-right shadow-[4px_4px_0px_#151B26] hover:bg-[#E6F7F2] hover:-translate-y-0.5 transition flex items-start gap-3"
-                  >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-[#151B26] bg-[#C4B5FD] text-xs font-black text-[#151B26]">
-                      {idx + 1}
-                    </span>
-                    <span className="font-display text-base sm:text-lg font-black text-[#151B26]">
-                      {opt.text}
-                    </span>
-                  </button>
-                ))}
+                {viewOptions.map((opt, idx) => {
+                  const isOwnLie =
+                    playMode === 'local'
+                      ? Boolean(players[localInputIdx] && opt.authorIds.includes(players[localInputIdx].id))
+                      : Boolean(mySubmittedLieNorm && normTxt(opt.text) === mySubmittedLieNorm);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isOwnLie}
+                      onClick={() => submitVote(opt.id)}
+                      className={`rounded-2xl border-2 border-[#151B26] p-5 text-right shadow-[4px_4px_0px_#151B26] transition flex items-start justify-between gap-3 ${
+                        isOwnLie
+                          ? 'bg-[#FBE5D2] opacity-85 cursor-not-allowed'
+                          : 'bg-white hover:bg-[#E6F7F2] hover:-translate-y-0.5'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-[#151B26] bg-[#C4B5FD] text-xs font-black text-[#151B26]">
+                          {idx + 1}
+                        </span>
+                        <span className="font-display text-base sm:text-lg font-black text-[#151B26]">
+                          {opt.text}
+                        </span>
+                      </div>
+                      {isOwnLie && (
+                        <span className="shrink-0 rounded-lg border border-[#151B26] bg-white px-2 py-0.5 text-[10px] font-black text-[#B93822]">
+                          كذبتك 🎭
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

@@ -419,3 +419,101 @@ export const BombRaceArt: React.FC = () => (
     </span>
   </div>
 );
+
+export const SpectrumScaleArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#DDD6FE] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="مقياس الطيف — قراءة الأفكار في منصة من أول"
+    >
+      <rect width="420" height="220" fill="#DDD6FE" />
+      <path d="M55 170 A155 155 0 0 1 365 170" stroke="#151B26" strokeWidth="26" strokeLinecap="round" opacity="0.16" />
+      <path d="M68 168 A142 142 0 0 1 165 62" stroke="#0D7C66" strokeWidth="20" strokeLinecap="round" />
+      <path d="M165 62 A142 142 0 0 1 255 62" stroke="#F4C95D" strokeWidth="20" />
+      <path d="M255 62 A142 142 0 0 1 352 168" stroke="#D6452D" strokeWidth="20" strokeLinecap="round" />
+      <circle cx="210" cy="170" r="14" fill="#151B26" />
+      <line x1="210" y1="170" x2="262" y2="74" stroke="#151B26" strokeWidth="7" strokeLinecap="round" />
+      <circle cx="262" cy="74" r="9" fill="#F4C95D" stroke="#151B26" strokeWidth="3" />
+      <rect x="28" y="176" width="90" height="30" rx="9" fill="#0D7C66" stroke="#151B26" strokeWidth="2.4" />
+      <text x="73" y="196" textAnchor="middle" fill="#FFFFFF" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="11">بارد ❄️ 0%</text>
+      <rect x="302" y="176" width="90" height="30" rx="9" fill="#D6452D" stroke="#151B26" strokeWidth="2.4" />
+      <text x="347" y="196" textAnchor="middle" fill="#FFFFFF" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="11">نار 🔥 100%</text>
+    </svg>
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#151B26] bg-[#5B21B6] px-3 py-1 text-[11px] font-black text-white shadow-[2px_2px_0px_#151B26]">
+      قراءة أفكار · ٢–١٢ لاعباً 🎯
+    </span>
+  </div>
+);
+
+export const WhoAmIArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#C4EFE0] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="مين أنا؟ — كشف الهوية السرية في منصة من أول"
+    >
+      <rect width="420" height="220" fill="#C4EFE0" />
+      <g transform="translate(52 46) rotate(-8)">
+        <rect x="4" y="4" width="98" height="122" rx="14" fill="#151B26" />
+        <rect x="0" y="0" width="98" height="122" rx="14" fill="#FFFFFF" stroke="#151B26" strokeWidth="2.8" />
+        <text x="49" y="54" textAnchor="middle" fill="#0D7C66" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="14">بطاقة فهد</text>
+        <text x="49" y="84" textAnchor="middle" fill="#151B26" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="17">كابتن ماجد</text>
+      </g>
+      <g transform="translate(160 32)">
+        <rect x="5" y="5" width="108" height="136" rx="16" fill="#151B26" />
+        <rect x="0" y="0" width="108" height="136" rx="16" fill="#1B162A" stroke="#151B26" strokeWidth="3" />
+        <text x="54" y="64" textAnchor="middle" fill="#F4C95D" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="42">؟</text>
+        <text x="54" y="104" textAnchor="middle" fill="#C4EFE0" fontFamily="Alexandria, sans-serif" fontWeight="900" fontSize="13">بطاقتك أنت!</text>
+      </g>
+      <g transform="translate(278 52) rotate(9)">
+        <rect x="4" y="4" width="92" height="114" rx="14" fill="#151B26" />
+        <rect x="0" y="0" width="92" height="114" rx="14" fill="#FEF3DC" stroke="#151B26" strokeWidth="2.8" />
+        <text x="46" y="52" textAnchor="middle" fill="#B45309" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="13">نعم / لا</text>
+        <text x="46" y="82" textAnchor="middle" fill="#151B26" fontFamily="Changa, sans-serif" fontWeight="900" fontSize="16">المندي</text>
+      </g>
+    </svg>
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#151B26] bg-[#0D7C66] px-3 py-1 text-[11px] font-black text-white shadow-[2px_2px_0px_#151B26]">
+      الكل يرى بطاقتك إلا أنت 🪪
+    </span>
+  </div>
+);
+
+export const CodeRadarArt: React.FC = () => (
+  <div className="relative h-48 w-full overflow-hidden border-b-2 border-[#1E1730] bg-[#161B26] select-none">
+    <svg
+      viewBox="0 0 420 220"
+      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="رادار الشفرة — شبكة الكلمات السرية"
+    >
+      <rect width="420" height="220" fill="#161B26" />
+      {[
+        { x: 54, y: 40, w: 146, bg: '#0D7C66', fg: '#FFFFFF', t: 'فنجال' },
+        { x: 214, y: 40, w: 146, bg: '#D6452D', fg: '#FFFFFF', t: 'قناع' },
+        { x: 54, y: 94, w: 146, bg: '#EDE8F5', fg: '#151B26', t: 'مسبار' },
+        { x: 214, y: 94, w: 146, bg: '#0D7C66', fg: '#FFFFFF', t: 'خيمة' },
+        { x: 54, y: 148, w: 146, bg: '#1B162A', fg: '#F4C95D', t: '💥 قنبلة' },
+        { x: 214, y: 148, w: 146, bg: '#D6452D', fg: '#FFFFFF', t: 'صاروخ' },
+      ].map((c, i) => (
+        <g key={i} transform={`translate(${c.x} ${c.y})`}>
+          <rect x="0" y="0" width={c.w} height="42" rx="10" fill={c.bg} stroke="#F4C95D" strokeWidth={c.bg === '#1B162A' ? 2.4 : 1.6} />
+          <text x={c.w / 2} y="27" textAnchor="middle" fill={c.fg} fontFamily="Changa, sans-serif" fontWeight="900" fontSize="16">
+            {c.t}
+          </text>
+        </g>
+      ))}
+    </svg>
+    <span className="absolute top-3 right-3 z-10 rounded-xl border border-[#F4C95D] bg-[#1B162A] px-3 py-1 text-[11px] font-black text-[#F4C95D] shadow-[2px_2px_0px_#D6452D]">
+      تعاوني + فريقين · ١٦ كلمة 🛰️
+    </span>
+  </div>
+);

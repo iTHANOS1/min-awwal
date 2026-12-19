@@ -21,6 +21,9 @@ import {
   BoxOfLiesArt,
   OutsiderArt,
   BombRaceArt,
+  SpectrumScaleArt,
+  WhoAmIArt,
+  CodeRadarArt,
 } from '../components/GameCardArt';
 import { CatalogCoverArt } from '../components/CatalogCoverArt';
 import { ALL_CATALOGS, TOTAL_REAL_QUESTIONS, type MinAwwalCatalog } from '../data/catalogs';
@@ -114,6 +117,36 @@ export const StationPage: React.FC = () => {
       btnClass: 'btn-lavender',
       art: <BombRaceArt />,
     },
+    {
+      id: 'scale',
+      title: 'مقياس الطيف 🎯 (جديد ⚡)',
+      subtitle: 'حدس وتخمين بين طرفين · هدف سري 🔐 · ٢–١٢ لاعب',
+      cost: 'مجاني بالغرف',
+      desc: 'الدليل يرى النسبة السرية ويعطي تلميحاً ذكياً، والبقية يضبطون إبرة المقياس نحو أقرب موقع للفوز!',
+      to: '/games/scale/play',
+      btnClass: 'btn-mint',
+      art: <SpectrumScaleArt />,
+    },
+    {
+      id: 'whoami',
+      title: 'مين أنا؟ 🪪 (جديد ⚡)',
+      subtitle: 'بطاقة جبهة مشفّرة E2EE 🔐 · ٧ تصنيفات · ٢–١٢ لاعب',
+      cost: 'مجاني بالغرف',
+      desc: 'الكل يرى بطاقتك على جبهتك إلا أنت! اسأل نعم أو لا، التقط التلميحات، وخمّن هويتك من ٦ خيارات!',
+      to: '/games/whoami/play',
+      btnClass: 'btn-coral',
+      art: <WhoAmIArt />,
+    },
+    {
+      id: 'radar',
+      title: 'رادار الشفرة 🛰️ (جديد ⚡)',
+      subtitle: '١٦ كلمة · فريقين أو مهمة تعاونية · ٣–١٢ لاعب',
+      cost: 'مجاني بالغرف',
+      desc: 'خريطة سرية للقائد لربط الكلمات بشفرة من كلمة واحدة، مع تفادي القنبلة 💣 وألغام الخصم!',
+      to: '/games/radar/play',
+      btnClass: 'btn-lavender',
+      art: <CodeRadarArt />,
+    },
   ];
 
   return (
@@ -183,7 +216,7 @@ export const StationPage: React.FC = () => {
               <Link
                 to="/catalogs?filter=photos"
                 onClick={() => playTone('click')}
-                className="interactive-pill inline-flex items-center gap-2 rounded-xl border-2 border-[#0E0B17] bg-[#EDE8F5] dark:bg-[#251E38] px-4 py-3 text-xs sm:text-sm font-black text-[#1B162A] dark:text-[#F3EFFA] shadow-[4px_4px_0px_#0E0B17] hover:bg-[#DDD6FE] dark:hover:bg-[#31284B] transition"
+                className="btn-ghost-arena interactive-pill inline-flex items-center gap-2 rounded-xl px-4 py-3 text-xs sm:text-sm font-black"
               >
                 <Camera className="h-4 w-4 text-[#5B21B6] dark:text-[#C4B5FD]" />
                 <span>تحدّي الصور</span>
@@ -205,7 +238,7 @@ export const StationPage: React.FC = () => {
                   <div className="text-[11px] font-extrabold text-[#554A6B] dark:text-[#A99EC4]">
                     {g.subtitle}
                   </div>
-                  <h3 className="mt-1 font-display text-xl sm:text-2xl font-black text-[#1A1526] group-hover:text-[#5B21B6] dark:group-hover:text-[#C4B5FD] transition">
+                  <h3 className="mt-1 font-display text-xl sm:text-2xl font-black text-[#1A1526] group-hover:text-[#5B21B6] dark:group-hover:text-[#C4B5FD]">
                     {g.title}
                   </h3>
                   <p className="mt-1.5 text-xs sm:text-[13px] font-semibold leading-relaxed text-[#3E3552] dark:text-[#C4BBD6]">

@@ -10,6 +10,9 @@ import { MafiaGamePage } from './pages/MafiaGamePage';
 import { BoxOfLiesPage } from './pages/BoxOfLiesPage';
 import { OutsiderGamePage } from './pages/OutsiderGamePage';
 import { BombGamePage } from './pages/BombGamePage';
+import { SpectrumGamePage } from './pages/SpectrumGamePage';
+import { WhoAmIGamePage } from './pages/WhoAmIGamePage';
+import { CodeRadarPage } from './pages/CodeRadarPage';
 import { ChatPlayPage } from './pages/ChatPlayPage';
 import { MyGamesPage } from './pages/MyGamesPage';
 import { TopUpPage } from './pages/TopUpPage';
@@ -52,6 +55,9 @@ export function App() {
         <Route path="/games/lies/play" element={<BoxOfLiesPage />} />
         <Route path="/games/outsider/play" element={<OutsiderGamePage />} />
         <Route path="/games/bomb/play" element={<BombGamePage />} />
+        <Route path="/games/scale/play" element={<SpectrumGamePage />} />
+        <Route path="/games/whoami/play" element={<WhoAmIGamePage />} />
+        <Route path="/games/radar/play" element={<CodeRadarPage />} />
         <Route path="/chat-play" element={<ChatPlayPage />} />
         <Route path="/chat-play/*" element={<ChatPlayPage />} />
         <Route path="/mygames" element={<MyGamesPage />} />

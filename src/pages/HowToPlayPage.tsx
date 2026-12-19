@@ -55,7 +55,7 @@ export const HowToPlayPage: React.FC = () => {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className="rounded-lg border-2 border-[#111318] px-2.5 py-0.5 text-xs font-black text-[#111318]"
+                      className="how-accent-pill rounded-lg border-2 border-[#111318] px-2.5 py-0.5 text-xs font-black text-[#111318]"
                       style={{ backgroundColor: game.accent }}
                     >
                       {game.badge}
@@ -84,7 +84,7 @@ export const HowToPlayPage: React.FC = () => {
                   >
                     <div>
                       <div
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#111318] text-sm font-black text-[#111318]"
+                        className="how-accent-pill inline-flex h-9 w-9 items-center justify-center rounded-xl border-2 border-[#111318] text-sm font-black text-[#111318]"
                         style={{ backgroundColor: game.accent }}
                       >
                         {step.num}
