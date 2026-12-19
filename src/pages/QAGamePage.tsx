@@ -40,9 +40,24 @@ import {
   type MinAwwalCatalog,
 } from '../data/catalogs';
 import { useApp, type SavedQARound } from '../context/AppContext';
+import { clearTabState, loadTabState, saveTabState } from '../utils/tabSession';
 
 export const QAGamePage: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const initialQaTab = useMemo(() => {
+    const saved = loadTabState<any>('qa_session_v1');
+    if (!saved) return null;
+    const resumeId = searchParams.get('resume') || '';
+    const catalogsParam = searchParams.get('catalogs') || '';
+    const singleCatalog = searchParams.get('catalog') || '';
+    const matchesUrl =
+      (!resumeId || saved.roundId === resumeId) &&
+      (!catalogsParam || saved.catalogsParam === catalogsParam) &&
+      (!singleCatalog || saved.singleCatalog === singleCatalog);
+    return matchesUrl ? saved : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const {
     customQAQuestions,
     savedRounds,
@@ -55,33 +70,45 @@ export const QAGamePage: React.FC = () => {
     showToast,
   } = useApp();
 
-  // Phase & setup state
-  const [phase, setPhase] = useState<'setup' | 'board' | 'question' | 'finished'>('setup');
-  const [roundId, setRoundId] = useState('');
+  // Phase & setup state (hydrated lazily so refresh never overwrites active state)
+  const [phase, setPhase] = useState<'setup' | 'board' | 'question' | 'finished'>(
+    () => initialQaTab?.phase || 'setup'
+  );
+  const [roundId, setRoundId] = useState<string>(() => initialQaTab?.roundId || '');
   // Empty by default — never force user to delete placeholder team names
-  const [team1Name, setTeam1Name] = useState('');
-  const [team2Name, setTeam2Name] = useState('');
-  const [selectedCatIds, setSelectedCatIds] = useState<string[]>([
-    'photo-challenge',
-    'sa-coffee-kashta',
-    'sa-tribes-clans',
-    'andalus-caliphates',
-    'gulf-football-cup',
-    'world-series-netflix',
-  ]);
+  const [team1Name, setTeam1Name] = useState<string>(() => initialQaTab?.team1Name || '');
+  const [team2Name, setTeam2Name] = useState<string>(() => initialQaTab?.team2Name || '');
+  const [selectedCatIds, setSelectedCatIds] = useState<string[]>(() =>
+    Array.isArray(initialQaTab?.selectedCatIds) && initialQaTab.selectedCatIds.length > 0
+      ? initialQaTab.selectedCatIds
+      : [
+          'photo-challenge',
+          'sa-coffee-kashta',
+          'sa-tribes-clans',
+          'andalus-caliphates',
+          'gulf-football-cup',
+          'world-series-netflix',
+        ]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [collectionFilter, setCollectionFilter] = useState<'الكل' | 'بالصور' | CatalogCollection>('الكل');
 
   // Snapshotted non-repeating board questions for this round: catalogId -> 6 unique questions
-  const [boardQuestions, setBoardQuestions] = useState<Record<string, CatalogQuestion[]>>({});
+  const [boardQuestions, setBoardQuestions] = useState<Record<string, CatalogQuestion[]>>(
+    () => initialQaTab?.boardQuestions || {}
+  );
 
   // Board state
-  const [team1Score, setTeam1Score] = useState(0);
-  const [team2Score, setTeam2Score] = useState(0);
-  const [currentTurn, setCurrentTurn] = useState<1 | 2>(1);
-  const [answeredIds, setAnsweredIds] = useState<string[]>([]);
-  const [team1Lifelines, setTeam1Lifelines] = useState({ double: true, swap: true, hint: true });
-  const [team2Lifelines, setTeam2Lifelines] = useState({ double: true, swap: true, hint: true });
+  const [team1Score, setTeam1Score] = useState<number>(() => initialQaTab?.team1Score || 0);
+  const [team2Score, setTeam2Score] = useState<number>(() => initialQaTab?.team2Score || 0);
+  const [currentTurn, setCurrentTurn] = useState<1 | 2>(() => initialQaTab?.currentTurn || 1);
+  const [answeredIds, setAnsweredIds] = useState<string[]>(() => initialQaTab?.answeredIds || []);
+  const [team1Lifelines, setTeam1Lifelines] = useState<{ double: boolean; swap: boolean; hint: boolean }>(
+    () => initialQaTab?.team1Lifelines || { double: true, swap: true, hint: true }
+  );
+  const [team2Lifelines, setTeam2Lifelines] = useState<{ double: boolean; swap: boolean; hint: boolean }>(
+    () => initialQaTab?.team2Lifelines || { double: true, swap: true, hint: true }
+  );
 
   // Manual score adjuster modal state (in case host forgets to award/deduct points)
   const [scoreAdjustOpen, setScoreAdjustOpen] = useState(false);
@@ -90,14 +117,14 @@ export const QAGamePage: React.FC = () => {
 
   // Active full-page question arena state
   const [activeQ, setActiveQ] = useState<{ catalog: MinAwwalCatalog; question: CatalogQuestion } | null>(
-    null
+    () => initialQaTab?.activeQ || null
   );
-  const [isDoubleActive, setIsDoubleActive] = useState(false);
-  const [showHint, setShowHint] = useState(false);
-  const [showAnswer, setShowAnswer] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(60);
-  const [maxSeconds, setMaxSeconds] = useState(60);
-  const [timerRunning, setTimerRunning] = useState(false);
+  const [isDoubleActive, setIsDoubleActive] = useState<boolean>(() => Boolean(initialQaTab?.isDoubleActive));
+  const [showHint, setShowHint] = useState<boolean>(() => Boolean(initialQaTab?.showHint));
+  const [showAnswer, setShowAnswer] = useState<boolean>(() => Boolean(initialQaTab?.showAnswer));
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => initialQaTab?.secondsLeft ?? 60);
+  const [maxSeconds, setMaxSeconds] = useState<number>(() => initialQaTab?.maxSeconds ?? 60);
+  const [timerRunning, setTimerRunning] = useState<boolean>(() => Boolean(initialQaTab?.timerRunning));
 
   // Clean display fallbacks if user leaves team inputs blank
   const displayTeam1 = team1Name.trim() || 'الفريق الأول';
@@ -109,9 +136,14 @@ export const QAGamePage: React.FC = () => {
     [seenQAIds, savedRounds]
   );
 
-  // Resume or pre-select catalogs from URL
+  // Resume from Saved Round or pre-select catalogs from URL when no tab session active
   useEffect(() => {
+    if (initialQaTab && initialQaTab.phase !== 'setup') return;
+
     const resumeId = searchParams.get('resume');
+    const catalogsParam = searchParams.get('catalogs') || '';
+    const singleCatalog = searchParams.get('catalog') || '';
+
     if (resumeId) {
       const found = savedRounds.find((r) => r.id === resumeId && r.type === 'qa') as
         | SavedQARound
@@ -145,8 +177,6 @@ export const QAGamePage: React.FC = () => {
       }
     }
 
-    const catalogsParam = searchParams.get('catalogs');
-    const singleCatalog = searchParams.get('catalog');
     if (catalogsParam) {
       const ids = catalogsParam
         .split(',')
@@ -165,7 +195,56 @@ export const QAGamePage: React.FC = () => {
         prev.includes(singleCatalog) ? prev : [singleCatalog, ...prev.slice(0, 5)]
       );
     }
-  }, [searchParams, savedRounds, showToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-persist QA state across refreshes
+  useEffect(() => {
+    saveTabState('qa_session_v1', {
+      catalogsParam: searchParams.get('catalogs') || '',
+      singleCatalog: searchParams.get('catalog') || '',
+      phase,
+      roundId,
+      team1Name,
+      team2Name,
+      selectedCatIds,
+      boardQuestions,
+      team1Score,
+      team2Score,
+      currentTurn,
+      answeredIds,
+      team1Lifelines,
+      team2Lifelines,
+      activeQ,
+      isDoubleActive,
+      showHint,
+      showAnswer,
+      secondsLeft,
+      maxSeconds,
+      timerRunning,
+    });
+  }, [
+    searchParams,
+    phase,
+    roundId,
+    team1Name,
+    team2Name,
+    selectedCatIds,
+    boardQuestions,
+    team1Score,
+    team2Score,
+    currentTurn,
+    answeredIds,
+    team1Lifelines,
+    team2Lifelines,
+    activeQ,
+    isDoubleActive,
+    showHint,
+    showAnswer,
+    secondsLeft,
+    maxSeconds,
+    timerRunning,
+  ]);
 
   // Countdown tick on full-page Question screen
   useEffect(() => {
@@ -1077,7 +1156,10 @@ export const QAGamePage: React.FC = () => {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setPhase('setup')}
+                onClick={() => {
+                  clearTabState('qa_session_v1');
+                  setPhase('setup');
+                }}
                 className="btn-mint rounded-xl px-6 py-3 text-sm font-black"
               >
                 جولة جديدة (بأسئلة جديدة)

@@ -27,6 +27,7 @@ import { QABoardArt, LettersHexArt } from '../components/GameCardArt';
 import { ALL_CATALOGS, TOTAL_REAL_QUESTIONS } from '../data/catalogs';
 import { LETTER_QUESTIONS_BANK, ARABIC_BOARD_LETTERS, type LetterQuestion } from '../data/lettersQuestions';
 import { useApp } from '../context/AppContext';
+import { clearTabState, loadTabState, saveTabState } from '../utils/tabSession';
 import {
   type LiveChatMessage,
   type KickChannelInfo,
@@ -194,37 +195,78 @@ function normalizeArabic(str: string): string {
 export const ChatPlayPage: React.FC = () => {
   const { playTone, showToast, seenQAIds, markQASeen, seenLetterIds, markLetterSeen } = useApp();
 
+  // Read persisted tab session synchronously so StrictMode never resets or overwrites it
+  const initialChatTab = useMemo(() => loadTabState<any>('chat_play_v1'), []);
+
   const [guideOpen, setGuideOpen] = useState(false);
-  const [selectedGame, setSelectedGame] = useState<'none' | 'qa' | 'letters'>('none');
-  const [selectedCatalogFilter, setSelectedCatalogFilter] = useState<string>('all');
-  const [platform, setPlatform] = useState<StreamPlatform>('Kick');
-  const [channelName, setChannelName] = useState('');
+  const [selectedGame, setSelectedGame] = useState<'none' | 'qa' | 'letters'>(
+    () => initialChatTab?.selectedGame || 'none'
+  );
+  const [selectedCatalogFilter, setSelectedCatalogFilter] = useState<string>(
+    () => initialChatTab?.selectedCatalogFilter || 'all'
+  );
+  const [platform, setPlatform] = useState<StreamPlatform>(
+    () => initialChatTab?.platform || 'Kick'
+  );
+  const [channelName, setChannelName] = useState(
+    () => (typeof initialChatTab?.channelName === 'string' ? initialChatTab.channelName : '')
+  );
   const [kickChannelInfo, setKickChannelInfo] = useState<KickChannelInfo | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
-  const [mode, setMode] = useState<ChatMode>('streamer-vs-chat');
-  const [connected, setConnected] = useState(false);
-  const [connectionStatusText, setConnectionStatusText] = useState('');
+  const [mode, setMode] = useState<ChatMode>(() => initialChatTab?.mode || 'streamer-vs-chat');
+  const [connected, setConnected] = useState(() => Boolean(initialChatTab?.connected));
+  const [connectionStatusText, setConnectionStatusText] = useState(() =>
+    initialChatTab?.connected && initialChatTab?.channelName
+      ? `استمرار الجلسة (@${initialChatTab.channelName})`
+      : ''
+  );
 
-  const [shuffleSeed, setShuffleSeed] = useState(1);
-  const [questionIdx, setQuestionIdx] = useState(0);
-  const [streamerScore, setStreamerScore] = useState(0);
-  const [chatScore, setChatScore] = useState(0);
+  const [shuffleSeed, setShuffleSeed] = useState<number>(
+    () => (typeof initialChatTab?.shuffleSeed === 'number' ? initialChatTab.shuffleSeed : 1)
+  );
+  const [questionIdx, setQuestionIdx] = useState<number>(
+    () => (typeof initialChatTab?.questionIdx === 'number' ? initialChatTab.questionIdx : 0)
+  );
+  const [streamerScore, setStreamerScore] = useState<number>(
+    () => (typeof initialChatTab?.streamerScore === 'number' ? initialChatTab.streamerScore : 0)
+  );
+  const [chatScore, setChatScore] = useState<number>(
+    () => (typeof initialChatTab?.chatScore === 'number' ? initialChatTab.chatScore : 0)
+  );
   const [winnerBanner, setWinnerBanner] = useState<string | null>(null);
-  const [answerRevealed, setAnswerRevealed] = useState(false);
+  const [answerRevealed, setAnswerRevealed] = useState<boolean>(false);
 
   // Timer controls
-  const [timerDefaultDuration, setTimerDefaultDuration] = useState<number>(30);
+  const [timerDefaultDuration, setTimerDefaultDuration] = useState<number>(
+    () => (typeof initialChatTab?.timerDefaultDuration === 'number' ? initialChatTab.timerDefaultDuration : 30)
+  );
   const [isTimerPaused, setIsTimerPaused] = useState<boolean>(false);
-  const [questionTimer, setQuestionTimer] = useState<number>(30);
+  const [questionTimer, setQuestionTimer] = useState<number>(
+    () => (typeof initialChatTab?.questionTimer === 'number' ? initialChatTab.questionTimer : 30)
+  );
 
   // Letters Honeycomb Mode state
   const [boardLetters, setBoardLetters] = useState<string[]>(() => {
+    if (Array.isArray(initialChatTab?.boardLetters) && initialChatTab.boardLetters.length === 25) {
+      return initialChatTab.boardLetters;
+    }
     return [...ARABIC_BOARD_LETTERS].sort(() => Math.random() - 0.5).slice(0, 25);
   });
-  const [letterOwners, setLetterOwners] = useState<(0 | 1 | 2)[]>(() => Array(25).fill(0));
-  const [activeLetterCell, setActiveLetterCell] = useState<number | null>(null);
-  const [activeLetterQuestion, setActiveLetterQuestion] = useState<LetterQuestion | null>(null);
-  const [winningPath, setWinningPath] = useState<number[]>([]);
+  const [letterOwners, setLetterOwners] = useState<(0 | 1 | 2)[]>(() => {
+    if (Array.isArray(initialChatTab?.letterOwners) && initialChatTab.letterOwners.length === 25) {
+      return initialChatTab.letterOwners;
+    }
+    return Array(25).fill(0);
+  });
+  const [activeLetterCell, setActiveLetterCell] = useState<number | null>(
+    () => (initialChatTab?.activeLetterCell !== undefined ? initialChatTab.activeLetterCell : null)
+  );
+  const [activeLetterQuestion, setActiveLetterQuestion] = useState<LetterQuestion | null>(
+    () => (initialChatTab?.activeLetterQuestion !== undefined ? initialChatTab.activeLetterQuestion : null)
+  );
+  const [winningPath, setWinningPath] = useState<number[]>(
+    () => (Array.isArray(initialChatTab?.winningPath) ? initialChatTab.winningPath : [])
+  );
 
   const streamerSteps = useMemo(() => shortestStepsForAxis(letterOwners, 1, 'vertical'), [letterOwners]);
   const chatSteps = useMemo(() => shortestStepsForAxis(letterOwners, 2, 'horizontal'), [letterOwners]);
@@ -314,6 +356,46 @@ export const ChatPlayPage: React.FC = () => {
       chatDisconnectRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    saveTabState('chat_play_v1', {
+      selectedGame,
+      selectedCatalogFilter,
+      platform,
+      channelName,
+      mode,
+      connected,
+      shuffleSeed,
+      questionIdx,
+      streamerScore,
+      chatScore,
+      timerDefaultDuration,
+      questionTimer,
+      boardLetters,
+      letterOwners,
+      activeLetterCell,
+      activeLetterQuestion,
+      winningPath,
+    });
+  }, [
+    selectedGame,
+    selectedCatalogFilter,
+    platform,
+    channelName,
+    mode,
+    connected,
+    shuffleSeed,
+    questionIdx,
+    streamerScore,
+    chatScore,
+    timerDefaultDuration,
+    questionTimer,
+    boardLetters,
+    letterOwners,
+    activeLetterCell,
+    activeLetterQuestion,
+    winningPath,
+  ]);
 
   useEffect(() => {
     if (
@@ -526,6 +608,7 @@ export const ChatPlayPage: React.FC = () => {
   const handleDisconnect = () => {
     chatDisconnectRef.current?.();
     chatDisconnectRef.current = null;
+    clearTabState('chat_play_v1');
     setConnected(false);
     setIsConnecting(false);
     setKickChannelInfo(null);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import {
   Check,
@@ -26,9 +26,16 @@ import {
   Star,
   Plus,
   Shuffle,
+  Globe,
+  KeyRound,
+  Smartphone,
+  Send,
+  Users,
+  Trash2,
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { CatalogCoverArt } from '../components/CatalogCoverArt';
+import { RoomInviteBanner } from '../components/RoomInviteBanner';
 import {
   LETTER_CATALOGS,
   LETTER_FILTER_GROUPS,
@@ -39,6 +46,21 @@ import {
   type LetterQuestion,
 } from '../data/lettersQuestions';
 import { useApp, type SavedLettersRound } from '../context/AppContext';
+import {
+  type BrokerId,
+  type ConnectionStatus,
+  type RoomChannel,
+  buildInviteUrl,
+  clearRoomSession,
+  connectRoomChannel,
+  generateRoomCode,
+  getRoomParamsFromLocation,
+  getTabClientId,
+  loadRoomSession,
+  normalizeRoomCode,
+  saveRoomSession,
+} from '../utils/multiplayer';
+import { clearTabState, loadTabState, saveTabState } from '../utils/tabSession';
 
 function getHexNeighbors(idx: number): number[] {
   const r = Math.floor(idx / 5);
@@ -176,9 +198,70 @@ function pickTwoGoldenCells(): number[] {
   return pool.slice(0, 2);
 }
 
+interface OnlineLetterPlayer {
+  id: string;
+  clientId: string;
+  name: string;
+  team: 0 | 1 | 2; // 0 = Host Moderator / Spectator, 1 = Team 1, 2 = Team 2
+}
+
+interface LettersPublicState {
+  roomCode: string;
+  hostClientId: string;
+  step: 1 | 2 | 3 | 4;
+  onlinePlayers: OnlineLetterPlayer[];
+  allowActiveTeamPick: boolean;
+  team1Name: string;
+  team2Name: string;
+  team1Axis: 'vertical' | 'horizontal';
+  freeDirectionMode: boolean;
+  team1Color: string;
+  team2Color: string;
+  primaryTimer: number;
+  stealTimer: number;
+  selectedCatalogCount: number;
+  boardLetters: string[];
+  owners: (0 | 1 | 2)[];
+  goldenCells: number[];
+  currentTurn: 1 | 2;
+  winner: 0 | 1 | 2;
+  winningPath: number[];
+  drawingFirst: boolean;
+  teamPowers: { t1ExtraTime: boolean; t2ExtraTime: boolean };
+  activeCellIdx: number | null;
+  activeQuestionPublic: {
+    id: string;
+    letter: string;
+    catalogId: string;
+    catalogTitle: string;
+    question: string;
+    answer?: string;
+  } | null;
+  timerStage: 'primary' | 'steal' | 'done';
+  secondsLeft: number;
+  showAnswer: boolean;
+  buzzedTeam: 0 | 1 | 2;
+  buzzedByName: string;
+  blockedBuzzTeam: 0 | 1 | 2;
+  submittedAnswer: { playerName: string; team: 1 | 2; text: string } | null;
+}
+
 export const LettersGamePage: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialLettersLocal = useMemo(() => {
+    const { room } = getRoomParamsFromLocation(searchParams);
+    if (room || searchParams.get('resume') || searchParams.get('mode') === 'online') return null;
+    const saved = loadTabState<any>('letters_local_v1');
+    const urlCatalogs = searchParams.get('catalogs') || '';
+    if (!saved || (urlCatalogs && saved.catalogsKey !== urlCatalogs)) return null;
+    if (saved.step > 1 || saved.boardLetters?.length || saved.team1Name || saved.team2Name) {
+      return saved;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const {
+    user,
     customLetterQuestions,
     savedRounds,
     saveRound,
@@ -189,113 +272,674 @@ export const LettersGamePage: React.FC = () => {
     showToast,
   } = useApp();
 
-  // Steps: 1 = Setup, 2 = 49 Catalogs, 3 = Live Board, 4 = Full-Page Question Stage
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [roundId, setRoundId] = useState('');
+  // Multiplayer room state
+  const [tabClientId] = useState(() => getTabClientId('letters'));
+  const [playMode, setPlayMode] = useState<'local' | 'online'>('local');
+  const [networkRole, setNetworkRole] = useState<'host' | 'guest'>('host');
+  const [roomCode, setRoomCode] = useState(() => generateRoomCode());
+  const [activeBroker, setActiveBroker] = useState<BrokerId>('e');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [onlinePlayers, setOnlinePlayers] = useState<OnlineLetterPlayer[]>([]);
+  const [allowActiveTeamPick, setAllowActiveTeamPick] = useState(true);
+  const [hostTeamChoice, setHostTeamChoice] = useState<0 | 1 | 2>(0); // 0 = Moderator/Host
+  const [hostDisplayName, setHostDisplayName] = useState(() => user?.name || 'المضيف');
 
-  // Step 1 — Empty team names by default (never force user to delete placeholders!)
-  const [team1Name, setTeam1Name] = useState('');
-  const [team2Name, setTeam2Name] = useState('');
-  const [team1Axis, setTeam1Axis] = useState<'vertical' | 'horizontal'>('vertical');
-  const [freeDirectionMode, setFreeDirectionMode] = useState(false);
-  const [team1Color, setTeam1Color] = useState(TEAM_COLOR_PRESETS[0].team1);
-  const [team2Color, setTeam2Color] = useState(TEAM_COLOR_PRESETS[0].team2);
+  // Guest Join Modal & Live State
+  const [joinModalOpen, setJoinModalOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinBroker, setJoinBroker] = useState<BrokerId>('e');
+  const [joinName, setJoinName] = useState(() => user?.name || '');
+  const [joinTeam, setJoinTeam] = useState<0 | 1 | 2>(1);
+  const [guestSynced, setGuestSynced] = useState(false);
+  const [guestState, setGuestState] = useState<LettersPublicState | null>(null);
+  const [guestAnswerInput, setGuestAnswerInput] = useState('');
+
+  // Steps: 1 = Setup, 2 = Catalogs, 3 = Live Board, 4 = Full-Page Question Stage
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(() => initialLettersLocal?.step || 1);
+  const [roundId, setRoundId] = useState<string>(() => initialLettersLocal?.roundId || '');
+
+  // Step 1
+  const [team1Name, setTeam1Name] = useState<string>(() => initialLettersLocal?.team1Name || '');
+  const [team2Name, setTeam2Name] = useState<string>(() => initialLettersLocal?.team2Name || '');
+  const [team1Axis, setTeam1Axis] = useState<'vertical' | 'horizontal'>(
+    () => initialLettersLocal?.team1Axis || 'vertical'
+  );
+  const [freeDirectionMode, setFreeDirectionMode] = useState<boolean>(
+    () => Boolean(initialLettersLocal?.freeDirectionMode)
+  );
+  const [team1Color, setTeam1Color] = useState<string>(
+    () => initialLettersLocal?.team1Color || TEAM_COLOR_PRESETS[0].team1
+  );
+  const [team2Color, setTeam2Color] = useState<string>(
+    () => initialLettersLocal?.team2Color || TEAM_COLOR_PRESETS[0].team2
+  );
   const [showCustomColors, setShowCustomColors] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(true);
-  const [primaryTimer, setPrimaryTimer] = useState(60);
-  const [stealTimer, setStealTimer] = useState(10);
+  const [primaryTimer, setPrimaryTimer] = useState<number>(() => initialLettersLocal?.primaryTimer || 60);
+  const [stealTimer, setStealTimer] = useState<number>(() => initialLettersLocal?.stealTimer || 10);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
-  // Step 2 (All 49 catalogs selected by default)
-  const [selectedCatIds, setSelectedCatIds] = useState<string[]>(
-    LETTER_CATALOGS.map((c) => c.id)
+  // Step 2 (Catalogs)
+  const [selectedCatIds, setSelectedCatIds] = useState<string[]>(() =>
+    initialLettersLocal?.selectedCatIds?.length
+      ? initialLettersLocal.selectedCatIds
+      : LETTER_CATALOGS.map((c) => c.id)
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<'all' | 'selected' | LetterCategoryGroup>('all');
 
-  // Step 3 Live Board + Manual Cell Correction Mode + Golden Bonus Cells
-  const [boardLetters, setBoardLetters] = useState<string[]>([]);
-  const [owners, setOwners] = useState<(0 | 1 | 2)[]>(Array(25).fill(0));
-  const [goldenCells, setGoldenCells] = useState<number[]>(() => pickTwoGoldenCells());
-  const [currentTurn, setCurrentTurn] = useState<1 | 2>(1);
-  const [winner, setWinner] = useState<0 | 1 | 2>(0);
-  const [winningPath, setWinningPath] = useState<number[]>([]);
+  // Step 3 Live Board
+  const [boardLetters, setBoardLetters] = useState<string[]>(
+    () => initialLettersLocal?.boardLetters || []
+  );
+  const [owners, setOwners] = useState<(0 | 1 | 2)[]>(
+    () => initialLettersLocal?.owners || Array(25).fill(0)
+  );
+  const [goldenCells, setGoldenCells] = useState<number[]>(
+    () => initialLettersLocal?.goldenCells || pickTwoGoldenCells()
+  );
+  const [currentTurn, setCurrentTurn] = useState<1 | 2>(() => initialLettersLocal?.currentTurn || 1);
+  const [winner, setWinner] = useState<0 | 1 | 2>(() => initialLettersLocal?.winner || 0);
+  const [winningPath, setWinningPath] = useState<number[]>(
+    () => initialLettersLocal?.winningPath || []
+  );
   const [drawingFirst, setDrawingFirst] = useState(false);
   const [manualEditMode, setManualEditMode] = useState(false);
   const [editingCellIdx, setEditingCellIdx] = useState<number | null>(null);
-  const [teamPowers, setTeamPowers] = useState({
-    t1ExtraTime: true,
-    t2ExtraTime: true,
-  });
+  const [teamPowers, setTeamPowers] = useState<{ t1ExtraTime: boolean; t2ExtraTime: boolean }>(
+    () => initialLettersLocal?.teamPowers || { t1ExtraTime: true, t2ExtraTime: true }
+  );
 
-  // Step 4 Full-Page Question Arena + Live Speed Buzzer
-  const [activeCellIdx, setActiveCellIdx] = useState<number | null>(null);
-  const [activeQuestion, setActiveQuestion] = useState<LetterQuestion | null>(null);
-  const [timerStage, setTimerStage] = useState<'primary' | 'steal' | 'done'>('primary');
-  const [secondsLeft, setSecondsLeft] = useState(60);
-  const [showAnswer, setShowAnswer] = useState(false);
-  const [buzzedTeam, setBuzzedTeam] = useState<0 | 1 | 2>(0);
+  // Step 4 Question Arena & Buzzer
+  const [activeCellIdx, setActiveCellIdx] = useState<number | null>(
+    () => (initialLettersLocal?.activeCellIdx !== undefined ? initialLettersLocal.activeCellIdx : null)
+  );
+  const [activeQuestion, setActiveQuestion] = useState<LetterQuestion | null>(
+    () => (initialLettersLocal?.activeQuestion !== undefined ? initialLettersLocal.activeQuestion : null)
+  );
+  const [timerStage, setTimerStage] = useState<'primary' | 'steal' | 'done'>(
+    () => initialLettersLocal?.timerStage || 'primary'
+  );
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => initialLettersLocal?.secondsLeft ?? 60);
+  const [showAnswer, setShowAnswer] = useState<boolean>(() => Boolean(initialLettersLocal?.showAnswer));
+  const [buzzedTeam, setBuzzedTeam] = useState<0 | 1 | 2>(() => initialLettersLocal?.buzzedTeam || 0);
+  const [buzzedByName, setBuzzedByName] = useState<string>(() => initialLettersLocal?.buzzedByName || '');
+  const [blockedBuzzTeam, setBlockedBuzzTeam] = useState<0 | 1 | 2>(
+    () => initialLettersLocal?.blockedBuzzTeam || 0
+  );
+  const [submittedAnswer, setSubmittedAnswer] = useState<{
+    playerName: string;
+    team: 1 | 2;
+    text: string;
+  } | null>(null);
 
-  const displayTeam1 = team1Name.trim() || 'الفريق الأول';
-  const displayTeam2 = team2Name.trim() || 'الفريق الثاني';
-  const team2Axis: 'vertical' | 'horizontal' = team1Axis === 'vertical' ? 'horizontal' : 'vertical';
+  const channelRef = useRef<RoomChannel | null>(null);
+  const latestActionsRef = useRef<any>({});
+  const hostStateRef = useRef<any>({});
+  const lastGuestStateRef = useRef<LettersPublicState | null>(null);
+  const modeOnlineCodeRef = useRef<string | null>(null);
 
-  const team1StepsToWin = useMemo(() => {
-    if (freeDirectionMode) {
-      return Math.min(
-        shortestStepsForAxis(owners, 1, 'vertical'),
-        shortestStepsForAxis(owners, 1, 'horizontal')
-      );
-    }
-    return shortestStepsForAxis(owners, 1, team1Axis);
-  }, [owners, freeDirectionMode, team1Axis]);
-
-  const team2StepsToWin = useMemo(() => {
-    if (freeDirectionMode) {
-      return Math.min(
-        shortestStepsForAxis(owners, 2, 'vertical'),
-        shortestStepsForAxis(owners, 2, 'horizontal')
-      );
-    }
-    return shortestStepsForAxis(owners, 2, team2Axis);
-  }, [owners, freeDirectionMode, team2Axis]);
+  const isHost = playMode === 'local' || networkRole === 'host';
+  const inviteUrl = buildInviteUrl('/games/letters/play', roomCode, activeBroker);
 
   const fullLetterBank = useMemo(
     () => [...customLetterQuestions, ...LETTER_QUESTIONS_BANK],
     [customLetterQuestions]
   );
 
+  // Cleanup channel on unmount
+  useEffect(() => {
+    return () => {
+      channelRef.current?.close();
+      channelRef.current = null;
+    };
+  }, []);
+
+  // Init from URL parameters (?room=CODE, ?catalogs=..., ?mode=online, ?resume=...)
   useEffect(() => {
     const resumeId = searchParams.get('resume');
-    if (!resumeId) return;
-    const found = savedRounds.find((r) => r.id === resumeId && r.type === 'letters') as
-      | SavedLettersRound
-      | undefined;
-    if (found) {
-      setRoundId(found.id);
-      setTeam1Name(found.team1Name);
-      setTeam2Name(found.team2Name);
-      setTeam1Color(found.team1Color);
-      setTeam2Color(found.team2Color);
-      setPrimaryTimer(found.primaryTimer);
-      setStealTimer(found.stealTimer);
-      setSelectedCatIds(found.selectedCategoryIds);
-      setBoardLetters(found.boardLetters);
-      setOwners(found.owners);
-      setCurrentTurn(found.currentTurn);
-      setWinner(found.winner);
-      setStep(3);
-      showToast('تم استئناف جولة سباق المسار بنجاح!', 'success');
+    if (resumeId) {
+      const found = savedRounds.find((r) => r.id === resumeId && r.type === 'letters') as
+        | SavedLettersRound
+        | undefined;
+      if (found) {
+        setRoundId(found.id);
+        setTeam1Name(found.team1Name);
+        setTeam2Name(found.team2Name);
+        setTeam1Color(found.team1Color);
+        setTeam2Color(found.team2Color);
+        setPrimaryTimer(found.primaryTimer);
+        setStealTimer(found.stealTimer);
+        setSelectedCatIds(found.selectedCategoryIds);
+        setBoardLetters(found.boardLetters);
+        setOwners(found.owners);
+        setCurrentTurn(found.currentTurn);
+        setWinner(found.winner);
+        setStep(3);
+        showToast('تم استئناف جولة سباق المسار بنجاح!', 'success');
+        return;
+      }
     }
-  }, [searchParams, savedRounds, showToast]);
+
+    const catalogsParam = searchParams.get('catalogs');
+    let chosenCatIds = selectedCatIds;
+    if (catalogsParam) {
+      const ids = catalogsParam
+        .split(',')
+        .filter((id) => LETTER_CATALOGS.some((c) => c.id === id));
+      if (ids.length > 0) {
+        chosenCatIds = ids;
+        setSelectedCatIds(ids);
+      }
+    }
+
+    const { room, broker } = getRoomParamsFromLocation(searchParams);
+    if (room) {
+      // 1. Check Host restore
+      const savedHost = loadRoomSession<any>('letters', room, 'host');
+      if (savedHost && savedHost.hostClientId === tabClientId) {
+        setPlayMode('online');
+        setNetworkRole('host');
+        setRoomCode(room);
+        setActiveBroker(savedHost.broker || broker);
+        setStep(savedHost.step || 1);
+        setOnlinePlayers(savedHost.onlinePlayers || []);
+        setAllowActiveTeamPick(savedHost.allowActiveTeamPick ?? true);
+        setTeam1Name(savedHost.team1Name || '');
+        setTeam2Name(savedHost.team2Name || '');
+        setTeam1Axis(savedHost.team1Axis || 'vertical');
+        setFreeDirectionMode(Boolean(savedHost.freeDirectionMode));
+        setTeam1Color(savedHost.team1Color || TEAM_COLOR_PRESETS[0].team1);
+        setTeam2Color(savedHost.team2Color || TEAM_COLOR_PRESETS[0].team2);
+        setPrimaryTimer(savedHost.primaryTimer || 60);
+        setStealTimer(savedHost.stealTimer || 10);
+        if (savedHost.selectedCatIds?.length) setSelectedCatIds(savedHost.selectedCatIds);
+        setBoardLetters(savedHost.boardLetters || []);
+        setOwners(savedHost.owners || Array(25).fill(0));
+        setGoldenCells(savedHost.goldenCells || pickTwoGoldenCells());
+        setCurrentTurn(savedHost.currentTurn || 1);
+        setWinner(savedHost.winner || 0);
+        setWinningPath(savedHost.winningPath || []);
+        setDrawingFirst(Boolean(savedHost.drawingFirst));
+        setTeamPowers(savedHost.teamPowers || { t1ExtraTime: true, t2ExtraTime: true });
+        setActiveCellIdx(savedHost.activeCellIdx ?? null);
+        setActiveQuestion(savedHost.activeQuestion || null);
+        setTimerStage(savedHost.timerStage || 'primary');
+        setSecondsLeft(savedHost.secondsLeft ?? 60);
+        setShowAnswer(Boolean(savedHost.showAnswer));
+        setBuzzedTeam(savedHost.buzzedTeam || 0);
+        setBuzzedByName(savedHost.buzzedByName || '');
+        setBlockedBuzzTeam(savedHost.blockedBuzzTeam || 0);
+        setSubmittedAnswer(savedHost.submittedAnswer || null);
+        if (savedHost.hostTeamChoice !== undefined) setHostTeamChoice(savedHost.hostTeamChoice);
+        if (savedHost.hostDisplayName) setHostDisplayName(savedHost.hostDisplayName);
+        setJoinModalOpen(false);
+        return;
+      }
+
+      // 2. Check Guest restore
+      const savedGuest = loadRoomSession<{ name: string; team: 0 | 1 | 2; broker?: BrokerId }>(
+        'letters',
+        room,
+        'guest'
+      );
+      if (savedGuest) {
+        const savedGuestView = loadRoomSession<LettersPublicState>(
+          'letters',
+          room,
+          'guest_view' as any
+        );
+        setPlayMode('online');
+        setNetworkRole('guest');
+        setRoomCode(room);
+        setActiveBroker(savedGuest.broker || broker);
+        setJoinCode(room);
+        setJoinName(savedGuest.name);
+        setJoinTeam(savedGuest.team);
+        setJoinModalOpen(false);
+        if (savedGuestView) {
+          lastGuestStateRef.current = savedGuestView;
+          setGuestState(savedGuestView);
+          setGuestSynced(true);
+        }
+        return;
+      }
+
+      // 3. New guest joining by URL
+      setRoomCode(room);
+      setActiveBroker(broker);
+      setJoinCode(room);
+      setJoinBroker(broker);
+      setJoinModalOpen(true);
+      return;
+    }
+
+    if (searchParams.get('mode') === 'online') {
+      clearTabState('letters_local_v1');
+      const code = modeOnlineCodeRef.current || generateRoomCode();
+      modeOnlineCodeRef.current = code;
+      saveRoomSession('letters', code, 'host', {
+        hostClientId: tabClientId,
+        broker: 'e',
+        step: 1,
+        selectedCatIds: chosenCatIds,
+        onlinePlayers: [],
+        allowActiveTeamPick: true,
+      });
+      setPlayMode('online');
+      setNetworkRole('host');
+      setRoomCode(code);
+      setActiveBroker('e');
+      setJoinModalOpen(false);
+      setSearchParams({ room: code });
+      return;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Derived Display Variables (Host vs Guest)
+  const viewStep: 1 | 2 | 3 | 4 =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.step || 1 : step;
+  const viewTeam1 =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.team1Name || 'الفريق الأول'
+      : team1Name.trim() || 'الفريق الأول';
+  const viewTeam2 =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.team2Name || 'الفريق الثاني'
+      : team2Name.trim() || 'الفريق الثاني';
+  const viewTeam1Axis: 'vertical' | 'horizontal' =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.team1Axis || 'vertical'
+      : team1Axis;
+  const viewTeam2Axis: 'vertical' | 'horizontal' = viewTeam1Axis === 'vertical' ? 'horizontal' : 'vertical';
+  const viewFreeDirectionMode =
+    networkRole === 'guest' && playMode === 'online'
+      ? Boolean(guestState?.freeDirectionMode)
+      : freeDirectionMode;
+  const viewTeam1Color =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.team1Color || TEAM_COLOR_PRESETS[0].team1
+      : team1Color;
+  const viewTeam2Color =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.team2Color || TEAM_COLOR_PRESETS[0].team2
+      : team2Color;
+  const viewBoardLetters =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.boardLetters || [] : boardLetters;
+  const viewOwners =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.owners || Array(25).fill(0) : owners;
+  const viewGoldenCells =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.goldenCells || [] : goldenCells;
+  const viewCurrentTurn: 1 | 2 =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.currentTurn || 1 : currentTurn;
+  const viewWinner: 0 | 1 | 2 =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.winner || 0 : winner;
+  const viewWinningPath =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.winningPath || [] : winningPath;
+  const viewDrawingFirst =
+    networkRole === 'guest' && playMode === 'online' ? Boolean(guestState?.drawingFirst) : drawingFirst;
+  const viewTeamPowers =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.teamPowers || { t1ExtraTime: false, t2ExtraTime: false }
+      : teamPowers;
+  const viewActiveCellIdx =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.activeCellIdx ?? null : activeCellIdx;
+  const viewActiveQuestion =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.activeQuestionPublic || null
+      : activeQuestion;
+  const viewTimerStage: 'primary' | 'steal' | 'done' =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.timerStage || 'primary' : timerStage;
+  const viewSecondsLeft =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.secondsLeft ?? 60 : secondsLeft;
+  const viewShowAnswer =
+    networkRole === 'guest' && playMode === 'online' ? Boolean(guestState?.showAnswer) : showAnswer;
+  const viewBuzzedTeam: 0 | 1 | 2 =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.buzzedTeam || 0 : buzzedTeam;
+  const viewBuzzedByName =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.buzzedByName || '' : buzzedByName;
+  const viewBlockedBuzzTeam: 0 | 1 | 2 =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.blockedBuzzTeam || 0
+      : blockedBuzzTeam;
+  const viewSubmittedAnswer =
+    networkRole === 'guest' && playMode === 'online'
+      ? guestState?.submittedAnswer || null
+      : submittedAnswer;
+  const viewOnlinePlayers =
+    networkRole === 'guest' && playMode === 'online' ? guestState?.onlinePlayers || [] : onlinePlayers;
+  const viewAllowActiveTeamPick =
+    networkRole === 'guest' && playMode === 'online'
+      ? Boolean(guestState?.allowActiveTeamPick)
+      : allowActiveTeamPick;
+
+  const myPlayerRecord = viewOnlinePlayers.find((p) => p.clientId === tabClientId) || null;
+  const myTeam: 0 | 1 | 2 = myPlayerRecord
+    ? myPlayerRecord.team
+    : networkRole === 'host'
+    ? hostTeamChoice
+    : joinTeam;
+
+  const team1StepsToWin = useMemo(() => {
+    if (viewFreeDirectionMode) {
+      return Math.min(
+        shortestStepsForAxis(viewOwners, 1, 'vertical'),
+        shortestStepsForAxis(viewOwners, 1, 'horizontal')
+      );
+    }
+    return shortestStepsForAxis(viewOwners, 1, viewTeam1Axis);
+  }, [viewOwners, viewFreeDirectionMode, viewTeam1Axis]);
+
+  const team2StepsToWin = useMemo(() => {
+    if (viewFreeDirectionMode) {
+      return Math.min(
+        shortestStepsForAxis(viewOwners, 2, 'vertical'),
+        shortestStepsForAxis(viewOwners, 2, 'horizontal')
+      );
+    }
+    return shortestStepsForAxis(viewOwners, 2, viewTeam2Axis);
+  }, [viewOwners, viewFreeDirectionMode, viewTeam2Axis]);
+
+  // Broadcast Host Public State + Persist Host Snapshot
+  const broadcastLettersState = useCallback(() => {
+    if (playMode !== 'online' || networkRole !== 'host') return;
+    const payload: LettersPublicState = {
+      roomCode,
+      hostClientId: tabClientId,
+      step,
+      onlinePlayers,
+      allowActiveTeamPick,
+      team1Name: team1Name.trim() || 'الفريق الأول',
+      team2Name: team2Name.trim() || 'الفريق الثاني',
+      team1Axis,
+      freeDirectionMode,
+      team1Color,
+      team2Color,
+      primaryTimer,
+      stealTimer,
+      selectedCatalogCount: selectedCatIds.length,
+      boardLetters,
+      owners,
+      goldenCells,
+      currentTurn,
+      winner,
+      winningPath,
+      drawingFirst,
+      teamPowers,
+      activeCellIdx,
+      activeQuestionPublic: activeQuestion
+        ? {
+            id: activeQuestion.id,
+            letter: activeQuestion.letter,
+            catalogId: activeQuestion.catalogId,
+            catalogTitle: activeQuestion.catalogTitle,
+            question: activeQuestion.question,
+            // Only reveal answer over network once `showAnswer` is flipped ON!
+            ...(showAnswer ? { answer: activeQuestion.answer } : {}),
+          }
+        : null,
+      timerStage,
+      secondsLeft,
+      showAnswer,
+      buzzedTeam,
+      buzzedByName,
+      blockedBuzzTeam,
+      submittedAnswer,
+    };
+    channelRef.current?.send('LETTERS_STATE', payload, 'host');
+    saveRoomSession('letters', roomCode, 'host', {
+      hostClientId: tabClientId,
+      broker: activeBroker,
+      step,
+      onlinePlayers,
+      allowActiveTeamPick,
+      team1Name,
+      team2Name,
+      team1Axis,
+      freeDirectionMode,
+      team1Color,
+      team2Color,
+      primaryTimer,
+      stealTimer,
+      selectedCatIds,
+      boardLetters,
+      owners,
+      goldenCells,
+      currentTurn,
+      winner,
+      winningPath,
+      teamPowers,
+      activeCellIdx,
+      activeQuestion,
+      timerStage,
+      secondsLeft,
+      showAnswer,
+      buzzedTeam,
+      buzzedByName,
+      blockedBuzzTeam,
+      submittedAnswer,
+      drawingFirst,
+      hostTeamChoice,
+      hostDisplayName,
+    });
+  }, [
+    playMode,
+    networkRole,
+    roomCode,
+    tabClientId,
+    activeBroker,
+    step,
+    onlinePlayers,
+    allowActiveTeamPick,
+    team1Name,
+    team2Name,
+    team1Axis,
+    freeDirectionMode,
+    team1Color,
+    team2Color,
+    primaryTimer,
+    stealTimer,
+    selectedCatIds,
+    boardLetters,
+    owners,
+    goldenCells,
+    currentTurn,
+    winner,
+    winningPath,
+    drawingFirst,
+    teamPowers,
+    activeCellIdx,
+    activeQuestion,
+    timerStage,
+    secondsLeft,
+    showAnswer,
+    buzzedTeam,
+    buzzedByName,
+    blockedBuzzTeam,
+    submittedAnswer,
+  ]);
+
+  // Connect Room Transport when in Online Mode
+  useEffect(() => {
+    if (playMode !== 'online' || !roomCode) return;
+
+    channelRef.current?.close();
+    const channel = connectRoomChannel({
+      game: 'letters',
+      roomCode,
+      role: networkRole,
+      clientId: tabClientId,
+      preferredBroker: activeBroker,
+      onStatus: (st, br) => {
+        setConnectionStatus(st);
+        setActiveBroker(br);
+        if (st === 'connected' && networkRole === 'guest') {
+          const saved = loadRoomSession<{ name: string; team: 0 | 1 | 2 }>('letters', roomCode, 'guest');
+          if (saved) {
+            channel.send('LETTERS_JOIN', { name: saved.name, team: saved.team }, 'guest');
+          } else {
+            channel.send('LETTERS_SYNC_REQ', {}, 'guest');
+          }
+        }
+        if (st === 'connected' && networkRole === 'host') {
+          latestActionsRef.current.broadcastNow?.();
+        }
+      },
+      onMessage: (env) => {
+        if (networkRole === 'host') {
+          latestActionsRef.current.handleHostMessage?.(env);
+        } else if (env.type === 'LETTERS_STATE') {
+          const incoming = env.payload as LettersPublicState;
+          const prev = lastGuestStateRef.current;
+          lastGuestStateRef.current = incoming;
+          setGuestState(incoming);
+          setGuestSynced(true);
+          if (prev?.buzzedTeam === 0 && incoming.buzzedTeam !== 0) {
+            playTone('buzzer');
+          }
+          if (prev?.winner === 0 && incoming.winner !== 0) {
+            playTone('win');
+          }
+          if (prev?.activeCellIdx !== incoming.activeCellIdx) {
+            setGuestAnswerInput('');
+          }
+        } else if (env.type === 'LETTERS_KICKED') {
+          const { targetClientId } = env.payload as { targetClientId: string };
+          if (targetClientId === tabClientId) {
+            clearRoomSession('letters', roomCode, 'guest');
+            setGuestState(null);
+            setPlayMode('local');
+            setSearchParams({});
+            showToast('تمت إزالتك من الغرفة.', 'warning');
+          }
+        }
+      },
+    });
+
+    channelRef.current = channel;
+    return () => {
+      channel.close();
+      if (channelRef.current === channel) channelRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playMode, networkRole, roomCode]);
 
   useEffect(() => {
-    if (step !== 4 || activeCellIdx === null || showAnswer || timerStage === 'done') return;
+    if (playMode === 'online' && networkRole === 'host') {
+      broadcastLettersState();
+    }
+  }, [playMode, networkRole, broadcastLettersState]);
+
+  // Auto-retry Guest Join/Sync every 2.5s until Host state arrives
+  useEffect(() => {
+    if (
+      playMode !== 'online' ||
+      networkRole !== 'guest' ||
+      guestSynced ||
+      connectionStatus !== 'connected' ||
+      !roomCode
+    ) {
+      return;
+    }
+    const sendRetry = () => {
+      const saved = loadRoomSession<{ name: string; team: 0 | 1 | 2 }>('letters', roomCode, 'guest');
+      if (saved) {
+        channelRef.current?.send('LETTERS_JOIN', { name: saved.name, team: saved.team }, 'guest');
+      } else {
+        channelRef.current?.send('LETTERS_SYNC_REQ', {}, 'guest');
+      }
+    };
+    const iv = setInterval(sendRetry, 2500);
+    return () => clearInterval(iv);
+  }, [playMode, networkRole, guestSynced, connectionStatus, roomCode]);
+
+  // Persist Guest View for instant refresh recovery
+  useEffect(() => {
+    if (playMode !== 'online' || networkRole !== 'guest' || !roomCode || !guestState) return;
+    saveRoomSession('letters', roomCode, 'guest_view' as any, guestState);
+  }, [playMode, networkRole, roomCode, guestState]);
+
+  // Persist Local Mode state on every step/board/question change so refresh never kicks user back
+  useEffect(() => {
+    if (
+      playMode !== 'local' ||
+      getRoomParamsFromLocation(searchParams).room ||
+      searchParams.get('mode') === 'online'
+    ) {
+      return;
+    }
+    saveTabState('letters_local_v1', {
+      catalogsKey: searchParams.get('catalogs') || '',
+      step,
+      roundId,
+      team1Name,
+      team2Name,
+      team1Axis,
+      freeDirectionMode,
+      team1Color,
+      team2Color,
+      primaryTimer,
+      stealTimer,
+      selectedCatIds,
+      boardLetters,
+      owners,
+      goldenCells,
+      currentTurn,
+      winner,
+      winningPath,
+      teamPowers,
+      activeCellIdx,
+      activeQuestion,
+      timerStage,
+      secondsLeft,
+      showAnswer,
+      buzzedTeam,
+      buzzedByName,
+      blockedBuzzTeam,
+    });
+  }, [
+    playMode,
+    searchParams,
+    step,
+    roundId,
+    team1Name,
+    team2Name,
+    team1Axis,
+    freeDirectionMode,
+    team1Color,
+    team2Color,
+    primaryTimer,
+    stealTimer,
+    selectedCatIds,
+    boardLetters,
+    owners,
+    goldenCells,
+    currentTurn,
+    winner,
+    winningPath,
+    teamPowers,
+    activeCellIdx,
+    activeQuestion,
+    timerStage,
+    secondsLeft,
+    showAnswer,
+    buzzedTeam,
+    buzzedByName,
+    blockedBuzzTeam,
+  ]);
+
+  // Countdown tick on Step 4 (Host controls clock; broadcasts every 3s & low seconds)
+  useEffect(() => {
+    if (!isHost || step !== 4 || activeCellIdx === null || showAnswer || timerStage === 'done') return;
     if (secondsLeft <= 0) {
       if (timerStage === 'primary') {
         playTone('buzzer');
         setTimerStage('steal');
         setSecondsLeft(stealTimer);
+        setBuzzedTeam(0);
+        setBuzzedByName('');
+        setBlockedBuzzTeam(0);
         showToast('انتهى الوقت الأساسي — فرصة الخطف للفريق الآخر الآن ⚡', 'warning');
       } else {
         playTone('wrong');
@@ -308,27 +952,63 @@ export const LettersGamePage: React.FC = () => {
       setSecondsLeft((s) => s - 1);
     }, 1000);
     return () => clearTimeout(t);
-  }, [step, activeCellIdx, showAnswer, timerStage, secondsLeft, stealTimer, playTone, showToast]);
+  }, [isHost, step, activeCellIdx, showAnswer, timerStage, secondsLeft, stealTimer, playTone, showToast]);
 
   useEffect(() => {
-    if (step !== 4 || showAnswer || buzzedTeam !== 0) return;
+    if (playMode === 'online' && networkRole === 'host' && step === 4) {
+      if (secondsLeft % 3 === 0 || secondsLeft <= 6) {
+        broadcastLettersState();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft]);
+
+  // Trigger buzzer (local keyboard 1/2 OR online Spacebar / UI tap)
+  const triggerBuzzAction = useCallback(
+    (team: 1 | 2, byName: string) => {
+      if (playMode === 'online' && networkRole === 'guest') {
+        channelRef.current?.send('LETTERS_BUZZ', { team, name: byName }, 'guest');
+        return;
+      }
+      if (step !== 4 || showAnswer || buzzedTeam !== 0 || blockedBuzzTeam === team) return;
+      playTone('buzzer');
+      setBuzzedTeam(team);
+      setBuzzedByName(byName);
+      setSecondsLeft(Math.min(12, Math.max(8, stealTimer)));
+      showToast(`⚡ ضغط الجرس أولاً: «${byName}» (${team === 1 ? team1Name.trim() || 'الفريق الأول' : team2Name.trim() || 'الفريق الثاني'})!`, 'info');
+    },
+    [playMode, networkRole, step, showAnswer, buzzedTeam, blockedBuzzTeam, stealTimer, playTone, showToast, team1Name, team2Name]
+  );
+
+  useEffect(() => {
+    if (viewStep !== 4 || viewShowAnswer || viewBuzzedTeam !== 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === '1') {
-        playTone('buzzer');
-        setBuzzedTeam(1);
-        setSecondsLeft(Math.min(12, Math.max(8, stealTimer)));
-        showToast(`⚡ ضغط الجرس فريق «${displayTeam1}» أولاً!`, 'info');
-      } else if (e.key === '2') {
-        playTone('buzzer');
-        setBuzzedTeam(2);
-        setSecondsLeft(Math.min(12, Math.max(8, stealTimer)));
-        showToast(`⚡ ضغط الجرس فريق «${displayTeam2}» أولاً!`, 'info');
+      if (playMode === 'local') {
+        if (e.key === '1') {
+          triggerBuzzAction(1, viewTeam1);
+        } else if (e.key === '2') {
+          triggerBuzzAction(2, viewTeam2);
+        }
+      } else if (e.key === ' ' && (myTeam === 1 || myTeam === 2) && viewBlockedBuzzTeam !== myTeam) {
+        e.preventDefault();
+        triggerBuzzAction(myTeam, myPlayerRecord?.name || (myTeam === 1 ? viewTeam1 : viewTeam2));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [step, showAnswer, buzzedTeam, stealTimer, displayTeam1, displayTeam2, playTone, showToast]);
+  }, [
+    viewStep,
+    viewShowAnswer,
+    viewBuzzedTeam,
+    playMode,
+    myTeam,
+    viewBlockedBuzzTeam,
+    myPlayerRecord,
+    viewTeam1,
+    viewTeam2,
+    triggerBuzzAction,
+  ]);
 
   const filteredCatalogs = useMemo(() => {
     return LETTER_CATALOGS.filter((cat) => {
@@ -374,9 +1054,9 @@ export const LettersGamePage: React.FC = () => {
     saveRound({
       id,
       type: 'letters',
-      title: `${displayTeam1} ضد ${displayTeam2}`,
-      team1Name: displayTeam1,
-      team2Name: displayTeam2,
+      title: `${team1Name.trim() || 'الفريق الأول'} ضد ${team2Name.trim() || 'الفريق الثاني'}`,
+      team1Name: team1Name.trim() || 'الفريق الأول',
+      team2Name: team2Name.trim() || 'الفريق الثاني',
       team1Color,
       team2Color,
       primaryTimer,
@@ -410,10 +1090,15 @@ export const LettersGamePage: React.FC = () => {
     setGoldenCells(pickTwoGoldenCells());
     setTeamPowers({ t1ExtraTime: true, t2ExtraTime: true });
     setBuzzedTeam(0);
+    setBuzzedByName('');
+    setBlockedBuzzTeam(0);
+    setSubmittedAnswer(null);
     setWinner(0);
     setWinningPath([]);
     setManualEditMode(false);
     setEditingCellIdx(null);
+    setActiveCellIdx(null);
+    setActiveQuestion(null);
     setStep(3);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -430,7 +1115,7 @@ export const LettersGamePage: React.FC = () => {
         setDrawingFirst(false);
         playTone('correct');
         showToast(
-          `القرعة منحت البداية لفريق «${first === 1 ? displayTeam1 : displayTeam2}»!`,
+          `القرعة منحت البداية لفريق «${first === 1 ? team1Name.trim() || 'الفريق الأول' : team2Name.trim() || 'الفريق الثاني'}»!`,
           'success'
         );
         persistLetters(emptyOwners, first, 0, shuffledLetters, newId);
@@ -457,17 +1142,31 @@ export const LettersGamePage: React.FC = () => {
   };
 
   const detectTeamWin = (nextOwners: (0 | 1 | 2)[], team: 1 | 2): number[] | null => {
+    const t2Axis: 'vertical' | 'horizontal' = team1Axis === 'vertical' ? 'horizontal' : 'vertical';
     if (freeDirectionMode) {
       return (
         findPathForAxis(nextOwners, team, 'vertical') ||
         findPathForAxis(nextOwners, team, 'horizontal')
       );
     }
-    const axis = team === 1 ? team1Axis : team2Axis;
+    const axis = team === 1 ? team1Axis : t2Axis;
     return findPathForAxis(nextOwners, team, axis);
   };
 
   const openHexCell = (idx: number) => {
+    if (playMode === 'online' && networkRole === 'guest') {
+      if (
+        allowActiveTeamPick &&
+        myTeam === viewCurrentTurn &&
+        viewWinner === 0 &&
+        !viewDrawingFirst &&
+        viewOwners[idx] === 0
+      ) {
+        channelRef.current?.send('LETTERS_PICK_CELL', { idx, team: myTeam }, 'guest');
+      }
+      return;
+    }
+
     if (drawingFirst) return;
     if (manualEditMode) {
       playTone('click');
@@ -485,6 +1184,9 @@ export const LettersGamePage: React.FC = () => {
     setSecondsLeft(primaryTimer);
     setShowAnswer(false);
     setBuzzedTeam(0);
+    setBuzzedByName('');
+    setBlockedBuzzTeam(0);
+    setSubmittedAnswer(null);
     setStep(4);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -523,7 +1225,7 @@ export const LettersGamePage: React.FC = () => {
     persistLetters(nextOwners, currentTurn, nextWinner);
     showToast(
       `تم تعديل خلية حرف «${boardLetters[cellIdx]}» إلى ${
-        newOwner === 1 ? displayTeam1 : newOwner === 2 ? displayTeam2 : 'مفتوحة (بدون مالك)'
+        newOwner === 1 ? team1Name.trim() || 'الفريق الأول' : newOwner === 2 ? team2Name.trim() || 'الفريق الثاني' : 'مفتوحة (بدون مالك)'
       }.`,
       'info'
     );
@@ -540,6 +1242,9 @@ export const LettersGamePage: React.FC = () => {
     setSecondsLeft(primaryTimer);
     setShowAnswer(false);
     setBuzzedTeam(0);
+    setBuzzedByName('');
+    setBlockedBuzzTeam(0);
+    setSubmittedAnswer(null);
   };
 
   const awardHexCell = (team: 0 | 1 | 2) => {
@@ -560,7 +1265,7 @@ export const LettersGamePage: React.FC = () => {
         playTone('win');
       } else if (wasGolden) {
         showToast(
-          `⭐ خلية ذهبية! فاز بها فريق «${team === 1 ? displayTeam1 : displayTeam2}» واحتفظ بأولوية اختيار الحرف القادم!`,
+          `⭐ خلية ذهبية! فاز بها فريق «${team === 1 ? team1Name.trim() || 'الفريق الأول' : team2Name.trim() || 'الفريق الثاني'}» واحتفظ بأولوية اختيار الحرف القادم!`,
           'success'
         );
       }
@@ -576,20 +1281,317 @@ export const LettersGamePage: React.FC = () => {
     setActiveCellIdx(null);
     setActiveQuestion(null);
     setBuzzedTeam(0);
+    setBuzzedByName('');
+    setBlockedBuzzTeam(0);
+    setSubmittedAnswer(null);
     setStep(3);
     persistLetters(nextOwners, nextTurn, nextWinner);
   };
 
+  // Wire up inbound Host messages (Ref prevents stale closures)
+  hostStateRef.current = {
+    step,
+    drawingFirst,
+    winner,
+    owners,
+    currentTurn,
+    showAnswer,
+    buzzedTeam,
+    blockedBuzzTeam,
+    stealTimer,
+    allowActiveTeamPick,
+    onlinePlayers,
+  };
+
+  latestActionsRef.current.broadcastNow = broadcastLettersState;
+  latestActionsRef.current.handleHostMessage = (env: { senderId: string; type: string; payload: any }) => {
+    const st = hostStateRef.current;
+
+    if (env.type === 'LETTERS_JOIN') {
+      const { name, team } = env.payload as { name: string; team: 0 | 1 | 2 };
+      const existing = st.onlinePlayers.find((p: OnlineLetterPlayer) => p.clientId === env.senderId);
+      setOnlinePlayers((prev) => {
+        const idx = prev.findIndex((p) => p.clientId === env.senderId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], name, team };
+          return next;
+        }
+        return [...prev, { id: `lp-${env.senderId}`, clientId: env.senderId, name, team }];
+      });
+      if (!existing) {
+        playTone('correct');
+        showToast(`🟢 انضم «${name}» لغرفة خلية الحروف!`, 'success');
+      }
+      setTimeout(() => latestActionsRef.current.broadcastNow?.(), 60);
+      return;
+    }
+
+    if (env.type === 'LETTERS_SYNC_REQ') {
+      latestActionsRef.current.broadcastNow?.();
+      return;
+    }
+
+    if (env.type === 'LETTERS_PICK_CELL' && st.step === 3 && st.allowActiveTeamPick) {
+      const { idx, team } = env.payload as { idx: number; team: 1 | 2 };
+      if (
+        team === st.currentTurn &&
+        st.winner === 0 &&
+        !st.drawingFirst &&
+        idx >= 0 &&
+        idx < 25 &&
+        st.owners[idx] === 0
+      ) {
+        openHexCell(idx);
+      }
+      return;
+    }
+
+    if (env.type === 'LETTERS_BUZZ' && st.step === 4) {
+      const { team, name } = env.payload as { team: 1 | 2; name: string };
+      if (!st.showAnswer && st.buzzedTeam === 0 && st.blockedBuzzTeam !== team && (team === 1 || team === 2)) {
+        triggerBuzzAction(team, name || (team === 1 ? 'فريق ١' : 'فريق ٢'));
+      }
+      return;
+    }
+
+    if (env.type === 'LETTERS_SUBMIT_TEXT' && st.step === 4) {
+      const { playerName, team, text } = env.payload as { playerName: string; team: 1 | 2; text: string };
+      if (text?.trim()) {
+        playTone('click');
+        setSubmittedAnswer({ playerName, team, text: text.trim() });
+      }
+    }
+  };
+
+  // Switch between Local & Online Hosting
+  const enableOnlineHostMode = () => {
+    playTone('click');
+    clearTabState('letters_local_v1');
+    const code = roomCode && playMode === 'online' ? roomCode : generateRoomCode();
+    saveRoomSession('letters', code, 'host', {
+      hostClientId: tabClientId,
+      broker: 'e',
+      step,
+      selectedCatIds,
+      onlinePlayers,
+      allowActiveTeamPick,
+    });
+    setPlayMode('online');
+    setNetworkRole('host');
+    setRoomCode(code);
+    setActiveBroker('e');
+    setJoinModalOpen(false);
+    setSearchParams({ room: code });
+  };
+
+  const switchToLocalMode = () => {
+    playTone('click');
+    channelRef.current?.close();
+    clearRoomSession('letters', roomCode);
+    clearRoomSession('letters', roomCode, 'guest_view' as any);
+    setPlayMode('local');
+    setNetworkRole('host');
+    setGuestState(null);
+    setSearchParams({});
+  };
+
+  const updateHostPlayerPresence = (team: 0 | 1 | 2) => {
+    playTone('click');
+    setHostTeamChoice(team);
+    const cleanName = hostDisplayName.trim() || 'المضيف';
+    setOnlinePlayers((prev) => {
+      const filtered = prev.filter((p) => p.clientId !== tabClientId);
+      if (team === 0) return filtered;
+      return [{ id: `lp-${tabClientId}`, clientId: tabClientId, name: cleanName, team }, ...filtered];
+    });
+  };
+
+  const handleGuestJoinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = normalizeRoomCode(joinCode);
+    const cleanName = joinName.trim();
+    if (!cleanCode || cleanCode.length < 4 || !cleanName) {
+      showToast('أدخل رمز الغرفة واسمك أولاً.', 'warning');
+      return;
+    }
+    playTone('correct');
+    clearTabState('letters_local_v1');
+    saveRoomSession('letters', cleanCode, 'guest', {
+      name: cleanName,
+      team: joinTeam,
+      broker: joinBroker,
+    });
+    setPlayMode('online');
+    setNetworkRole('guest');
+    setRoomCode(cleanCode);
+    setActiveBroker(joinBroker);
+    setGuestSynced(false);
+    setGuestState(null);
+    setJoinModalOpen(false);
+    setSearchParams(joinBroker !== 'e' ? { room: cleanCode, b: joinBroker } : { room: cleanCode });
+
+    channelRef.current?.send('LETTERS_JOIN', { name: cleanName, team: joinTeam }, 'guest');
+    showToast(`جاري الدخول لغرفة ${cleanCode} باسم «${cleanName}»...`, 'info');
+  };
+
+  const submitGuestTypedAnswer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!guestAnswerInput.trim() || myTeam === 0) return;
+    playTone('click');
+    const txt = guestAnswerInput.trim();
+    setGuestAnswerInput('');
+    if (networkRole === 'guest') {
+      channelRef.current?.send(
+        'LETTERS_SUBMIT_TEXT',
+        { playerName: myPlayerRecord?.name || joinName, team: myTeam, text: txt },
+        'guest'
+      );
+    } else {
+      setSubmittedAnswer({
+        playerName: myPlayerRecord?.name || hostDisplayName,
+        team: myTeam,
+        text: txt,
+      });
+    }
+  };
+
   // Edge bar colors dynamically follow chosen axis!
-  const topBottomColor = team1Axis === 'vertical' ? team1Color : team2Color;
-  const leftRightColor = team1Axis === 'vertical' ? team2Color : team1Color;
+  const topBottomColor = viewTeam1Axis === 'vertical' ? viewTeam1Color : viewTeam2Color;
+  const leftRightColor = viewTeam1Axis === 'vertical' ? viewTeam2Color : viewTeam1Color;
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar variant="game" />
 
-      {(step === 1 || step === 2) && (
-        <div className="mx-auto w-full max-w-5xl px-4 sm:px-6 pt-7">
+      {/* Online Multiplayer Invite Banner */}
+      {playMode === 'online' && (
+        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 pt-5">
+          <RoomInviteBanner
+            roomCode={roomCode}
+            inviteUrl={inviteUrl}
+            gameTitle="خلية الحروف (سباق المسار)"
+            status={connectionStatus}
+            role={networkRole}
+            onlineCount={Math.max(1, viewOnlinePlayers.length + (networkRole === 'host' && hostTeamChoice === 0 ? 1 : 0))}
+            compact={viewStep === 3 || viewStep === 4}
+            onSyncRequest={() => channelRef.current?.send('LETTERS_SYNC_REQ', {}, 'guest')}
+            onCopySuccess={(msg) => showToast(msg, 'success')}
+          />
+        </div>
+      )}
+
+      {/* GUEST WAITING ROOM VIEW DURING SETUP (STEPS 1 & 2) */}
+      {playMode === 'online' && networkRole === 'guest' && (viewStep === 1 || viewStep === 2) && (
+        <main className="mx-auto w-full max-w-4xl flex-1 px-4 sm:px-6 py-8">
+          {!guestSynced ? (
+            <div className="rounded-3xl poster-card p-8 text-center animate-pop-in">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-[#151B26] bg-[#E6F7F2] text-[#0D7C66]">
+                <Globe className="h-7 w-7 animate-spin" />
+              </div>
+              <h2 className="mt-4 font-display text-2xl font-black text-[#151B26]">
+                جاري الربط بغرفة خلية الحروف ({roomCode})...
+              </h2>
+              <p className="mt-1.5 text-xs sm:text-sm font-bold text-slate-600">
+                يتم الاتصال بمضيف الغرفة ومزامنة اللاعبين والكتالوجات الآن.
+              </p>
+              <div className="mt-5 flex justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const saved = loadRoomSession<{ name: string; team: 0 | 1 | 2 }>(
+                      'letters',
+                      roomCode,
+                      'guest'
+                    );
+                    if (saved) {
+                      channelRef.current?.send('LETTERS_JOIN', { name: saved.name, team: saved.team }, 'guest');
+                    } else {
+                      channelRef.current?.send('LETTERS_SYNC_REQ', {}, 'guest');
+                    }
+                    showToast('تم إرسال طلب تحديث للمضيف...', 'info');
+                  }}
+                  className="btn-mint rounded-xl px-5 py-2.5 text-xs font-black"
+                >
+                  تحديث الاتصال
+                </button>
+                <button type="button" onClick={switchToLocalMode} className="btn-ghost-arena rounded-xl px-5 py-2.5 text-xs font-black">
+                  مغادرة الغرفة
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-3xl poster-card p-6 sm:p-8 space-y-6 animate-pop-in">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#151B26]/10 pb-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#E6F7F2] border border-[#0D7C66] px-3 py-1 text-xs font-black text-[#0A6656]">
+                    صالة انتظار سباق المسار أونلاين
+                  </span>
+                  <h1 className="mt-2 font-display text-2xl sm:text-3xl font-black text-[#151B26]">
+                    بانتظار المضيف لبدء خلية الحروف...
+                  </h1>
+                  <p className="mt-1 text-xs font-bold text-slate-600">
+                    المضيف يجهّز الآن الأسماء وكتالوجات الأسئلة ({guestState?.selectedCatalogCount || 71} كتالوجاً). ستبدأ اللوحة على شاشتك تلقائياً!
+                  </p>
+                </div>
+                <button type="button" onClick={switchToLocalMode} className="btn-ghost-arena rounded-xl px-4 py-2 text-xs font-black text-rose-700">
+                  مغادرة الغرفة
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-2xl border-2 border-[#151B26] p-4 bg-[#F7F4ED]">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="hex-cell h-7 w-6" style={{ backgroundColor: viewTeam1Color }} />
+                    <span className="text-sm font-black text-[#151B26]">{viewTeam1}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {viewOnlinePlayers
+                      .filter((p) => p.team === 1)
+                      .map((p) => (
+                        <span
+                          key={p.id}
+                          className="rounded-lg border border-[#151B26]/20 bg-white px-3 py-1 text-xs font-black text-[#151B26]"
+                        >
+                          {p.name} {p.clientId === tabClientId && '(أنت)'}
+                        </span>
+                      ))}
+                    {viewOnlinePlayers.filter((p) => p.team === 1).length === 0 && (
+                      <span className="text-xs font-bold text-slate-400">لا يوجد لاعبون منضمون بعد</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#151B26] p-4 bg-[#F7F4ED]">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="hex-cell h-7 w-6" style={{ backgroundColor: viewTeam2Color }} />
+                    <span className="text-sm font-black text-[#151B26]">{viewTeam2}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {viewOnlinePlayers
+                      .filter((p) => p.team === 2)
+                      .map((p) => (
+                        <span
+                          key={p.id}
+                          className="rounded-lg border border-[#151B26]/20 bg-white px-3 py-1 text-xs font-black text-[#151B26]"
+                        >
+                          {p.name} {p.clientId === tabClientId && '(أنت)'}
+                        </span>
+                      ))}
+                    {viewOnlinePlayers.filter((p) => p.team === 2).length === 0 && (
+                      <span className="text-xs font-bold text-slate-400">لا يوجد لاعبون منضمون بعد</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* HOST / LOCAL SETUP WIZARD HEADER (STEPS 1 & 2) */}
+      {isHost && (step === 1 || step === 2) && (
+        <div className="mx-auto w-full max-w-5xl px-4 sm:px-6 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 text-xs sm:text-sm font-black">
               <button
@@ -606,7 +1608,7 @@ export const LettersGamePage: React.FC = () => {
                 >
                   {step > 1 ? '✓' : '١'}
                 </span>
-                <span>إعداد الفريقين والمسارات</span>
+                <span>إعداد الغرفة والفريقين</span>
               </button>
 
               <span className="h-0.5 w-8 bg-[#151B26]/25" />
@@ -641,18 +1643,182 @@ export const LettersGamePage: React.FC = () => {
         </div>
       )}
 
-      {/* ================= STEP 1 ================= */}
-      {step === 1 && (
-        <main className="mx-auto w-full max-w-4xl flex-1 px-4 sm:px-6 pt-7 pb-16">
-          <div className="mb-7">
-            <h1 className="font-display text-3xl sm:text-4xl font-black text-[#151B26]">
-              إعداد <span className="text-[#D6452D]">سباق المسار</span> (خلية الحروف)
-            </h1>
-            <p className="mt-1.5 text-sm font-medium text-slate-600">
-              سمّوا الفريقين براحتكم (أو اتركوها فارغة)، اختاروا اتجاه المسار والألوان ووقت الإجابة.
-            </p>
-          </div>
+      {/* ================= STEP 1 (HOST OR LOCAL) ================= */}
+      {isHost && step === 1 && (
+        <main className="mx-auto w-full max-w-4xl flex-1 px-4 sm:px-6 pt-6 pb-16 space-y-6">
+          {/* Play Mode Switcher: Online Multiplayer vs Join Room vs Local */}
+          <section className="rounded-2xl poster-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-black text-[#151B26]">
+                  سباق المسار <span className="text-[#D6452D]">(خلية الحروف)</span>
+                </h1>
+                <p className="mt-1 text-xs sm:text-sm font-medium text-slate-600">
+                  العبوها جماعياً أونلاين عبر رابط الدعوة المباشر (جرس سرعة حي على جوال كل لاعب!) أو محلياً على جهاز واحد.
+                </p>
+              </div>
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={enableOnlineHostMode}
+                className={`rounded-2xl border-2 p-4 text-right transition ${
+                  playMode === 'online'
+                    ? 'border-[#0D7C66] bg-[#E6F7F2] shadow-[4px_4px_0px_#151B26]'
+                    : 'border-[#151B26]/25 bg-[#F7F4ED] hover:bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <Globe className="h-5 w-5 text-[#0D7C66]" />
+                  {playMode === 'online' && (
+                    <span className="rounded bg-[#0D7C66] px-2 py-0.5 text-[10px] font-black text-white">
+                      مفعّل
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 text-sm font-black text-[#151B26]">غرفة أونلاين (مضيف) 🌐</div>
+                <div className="mt-0.5 text-[11px] font-bold text-slate-600">
+                  أنشئ رابط غرفة وأرسله لأصدقائك للعب بأجهزتهم
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTone('click');
+                  setJoinModalOpen(true);
+                }}
+                className="rounded-2xl border-2 border-[#151B26]/25 bg-[#F7F4ED] hover:bg-white p-4 text-right transition"
+              >
+                <KeyRound className="h-5 w-5 text-[#D6452D]" />
+                <div className="mt-2 text-sm font-black text-[#151B26]">انضم لغرفة برمز 🔑</div>
+                <div className="mt-0.5 text-[11px] font-bold text-slate-600">
+                  لديك رمز أو رابط غرفة؟ ادخل كلاعب مع فريقك فوراً
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={switchToLocalMode}
+                className={`rounded-2xl border-2 p-4 text-right transition ${
+                  playMode === 'local'
+                    ? 'border-[#7C3AED] bg-[#EDE8F5] shadow-[4px_4px_0px_#151B26]'
+                    : 'border-[#151B26]/25 bg-[#F7F4ED] hover:bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <Smartphone className="h-5 w-5 text-[#7C3AED]" />
+                  {playMode === 'local' && (
+                    <span className="rounded bg-[#7C3AED] px-2 py-0.5 text-[10px] font-black text-white">
+                      مفعّل
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 text-sm font-black text-[#151B26]">لعب محلي (جهاز واحد) 📱</div>
+                <div className="mt-0.5 text-[11px] font-bold text-slate-600">
+                  جميع اللاعبين على نفس الشاشة بدون إنترنت
+                </div>
+              </button>
+            </div>
+
+            {/* Online Lobby Players & Host Participation Bar */}
+            {playMode === 'online' && (
+              <div className="pt-4 border-t border-[#151B26]/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-black text-[#151B26]">
+                    <Users className="h-4 w-4 text-[#0D7C66]" />
+                    <span>اللاعبون المتصلون بالرابط ({onlinePlayers.length}):</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500">دورك كمضيف:</span>
+                    {[
+                      { t: 0 as const, label: '🎙️ مذيع / حكم فقط' },
+                      { t: 1 as const, label: `⚡ ألعب مع ${team1Name.trim() || 'فريق ١'}` },
+                      { t: 2 as const, label: `⚡ ألعب مع ${team2Name.trim() || 'فريق ٢'}` },
+                    ].map((opt) => (
+                      <button
+                        key={opt.t}
+                        type="button"
+                        onClick={() => updateHostPlayerPresence(opt.t)}
+                        className={`rounded-lg border border-[#151B26] px-2.5 py-1 text-[11px] font-black transition ${
+                          hostTeamChoice === opt.t ? 'bg-[#0D7C66] text-white' : 'bg-[#F7F4ED] text-[#151B26]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {hostTeamChoice !== 0 && (
+                  <div className="flex items-center gap-2 max-w-xs">
+                    <input
+                      type="text"
+                      value={hostDisplayName}
+                      onChange={(e) => {
+                        setHostDisplayName(e.target.value);
+                        setOnlinePlayers((prev) =>
+                          prev.map((p) =>
+                            p.clientId === tabClientId ? { ...p, name: e.target.value || 'المضيف' } : p
+                          )
+                        );
+                      }}
+                      placeholder="اسمك على الجرس..."
+                      className="flex-1 rounded-xl border border-[#151B26] bg-[#F7F4ED] px-3 py-1.5 text-xs font-black"
+                    />
+                  </div>
+                )}
+
+                {onlinePlayers.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {onlinePlayers.map((p) => (
+                      <span
+                        key={p.id}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#151B26] px-3 py-1 text-xs font-black text-white shadow-[2px_2px_0px_#151B26]"
+                        style={{
+                          backgroundColor: p.team === 1 ? team1Color : p.team === 2 ? team2Color : '#334155',
+                        }}
+                      >
+                        <span>
+                          {p.name} ({p.team === 1 ? viewTeam1 : p.team === 2 ? viewTeam2 : 'متفرج'})
+                        </span>
+                        {p.clientId !== tabClientId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              channelRef.current?.send('LETTERS_KICKED', { targetClientId: p.clientId }, 'host');
+                              setOnlinePlayers((prev) => prev.filter((x) => x.id !== p.id));
+                            }}
+                            className="hover:opacity-75"
+                            title="إزالة"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[#0D7C66]/40 bg-[#F7F4ED] px-4 py-2.5 text-xs font-bold text-slate-600">
+                    انسخ رابط الدعوة بالأعلى وأرسله لأصدقائك — بمجرد دخولهم واختيار فريقهم سيظهرون هنا تلقائياً!
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={allowActiveTeamPick}
+                    onChange={(e) => setAllowActiveTeamPick(e.target.checked)}
+                    className="h-4 w-4 accent-[#0D7C66]"
+                  />
+                  <span>السماح للاعبي الفريق صاحب الدور بالضغط على الحروف واختيارها من جوالاتهم</span>
+                </label>
+              </div>
+            )}
+          </section>
+
+          {/* Team Names & Directions */}
           <div className="grid grid-cols-1 md:grid-cols-11 items-center gap-4">
             <div className="md:col-span-5 rounded-2xl poster-card p-5">
               <div className="flex items-center justify-between mb-3">
@@ -716,10 +1882,10 @@ export const LettersGamePage: React.FC = () => {
                   className="hex-cell flex h-9 w-8 items-center justify-center text-white"
                   style={{ backgroundColor: team2Color }}
                 >
-                  {team2Axis === 'vertical' ? (
-                    <MoveVertical className="h-4 w-4" />
-                  ) : (
+                  {team1Axis === 'vertical' ? (
                     <MoveHorizontal className="h-4 w-4" />
+                  ) : (
+                    <MoveVertical className="h-4 w-4" />
                   )}
                 </span>
               </div>
@@ -733,7 +1899,7 @@ export const LettersGamePage: React.FC = () => {
               <p className="mt-3 flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
                 {freeDirectionMode ? (
                   <span className="text-[#D6452D]">مسار حر: يربط أي طرفين متقابلين</span>
-                ) : team2Axis === 'vertical' ? (
+                ) : team1Axis !== 'vertical' ? (
                   <>
                     <MoveVertical className="h-3.5 w-3.5" style={{ color: team2Color }} />
                     <span>المسار: من أعلى الشبكة إلى أسفلها</span>
@@ -749,7 +1915,7 @@ export const LettersGamePage: React.FC = () => {
           </div>
 
           {/* Direction Mode Toggle */}
-          <div className="mt-4 rounded-2xl poster-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="rounded-2xl poster-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <div className="text-xs font-black text-[#151B26]">نمط الفوز بالمسار</div>
               <div className="text-[11px] font-medium text-slate-600">
@@ -785,7 +1951,7 @@ export const LettersGamePage: React.FC = () => {
           </div>
 
           {/* Colors & Timers Accordion */}
-          <section className="mt-5 rounded-2xl poster-card overflow-hidden">
+          <section className="rounded-2xl poster-card overflow-hidden">
             <button
               type="button"
               onClick={() => setSettingsOpen((v) => !v)}
@@ -852,11 +2018,21 @@ export const LettersGamePage: React.FC = () => {
                     <div className="mt-4 flex flex-wrap items-center gap-6 rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] p-3.5 text-xs">
                       <label className="flex items-center gap-2.5 text-[#151B26] font-black">
                         <span>لون الفريق ١:</span>
-                        <input type="color" value={team1Color} onChange={(e) => setTeam1Color(e.target.value)} className="h-8 w-10 cursor-pointer rounded bg-transparent" />
+                        <input
+                          type="color"
+                          value={team1Color}
+                          onChange={(e) => setTeam1Color(e.target.value)}
+                          className="h-8 w-10 cursor-pointer rounded bg-transparent"
+                        />
                       </label>
                       <label className="flex items-center gap-2.5 text-[#151B26] font-black">
                         <span>لون الفريق ٢:</span>
-                        <input type="color" value={team2Color} onChange={(e) => setTeam2Color(e.target.value)} className="h-8 w-10 cursor-pointer rounded bg-transparent" />
+                        <input
+                          type="color"
+                          value={team2Color}
+                          onChange={(e) => setTeam2Color(e.target.value)}
+                          className="h-8 w-10 cursor-pointer rounded bg-transparent"
+                        />
                       </label>
                     </div>
                   )}
@@ -872,7 +2048,9 @@ export const LettersGamePage: React.FC = () => {
                       min={5}
                       max={300}
                       value={primaryTimer}
-                      onChange={(e) => setPrimaryTimer(Math.max(5, Math.min(300, Number(e.target.value) || 60)))}
+                      onChange={(e) =>
+                        setPrimaryTimer(Math.max(5, Math.min(300, Number(e.target.value) || 60)))
+                      }
                       className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-white py-2.5 text-center text-base font-black text-[#151B26] focus:outline-none"
                     />
                   </div>
@@ -885,7 +2063,9 @@ export const LettersGamePage: React.FC = () => {
                       min={1}
                       max={60}
                       value={stealTimer}
-                      onChange={(e) => setStealTimer(Math.max(1, Math.min(60, Number(e.target.value) || 10)))}
+                      onChange={(e) =>
+                        setStealTimer(Math.max(1, Math.min(60, Number(e.target.value) || 10)))
+                      }
                       className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-white py-2.5 text-center text-base font-black text-[#151B26] focus:outline-none"
                     />
                   </div>
@@ -894,24 +2074,32 @@ export const LettersGamePage: React.FC = () => {
             )}
           </section>
 
-          <div className="mt-8 flex justify-center">
+          <div className="flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={() => {
                 playTone('click');
                 setStep(2);
               }}
-              className="btn-mint inline-flex items-center gap-2 rounded-xl px-10 py-3.5 text-sm sm:text-base font-black"
+              className="btn-mint inline-flex items-center gap-2 rounded-xl px-8 py-3.5 text-sm sm:text-base font-black"
             >
-              <span>التالي · اختيار الكتالوجات ({LETTER_CATALOGS.length})</span>
+              <span>التالي · اختيار الكتالوجات ({selectedCatIds.length}/{LETTER_CATALOGS.length})</span>
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={startBoardRound}
+              className="btn-coral inline-flex items-center gap-2 rounded-xl px-7 py-3.5 text-sm sm:text-base font-black"
+            >
+              <span>انطلاق سريع الآن ⚡</span>
               <ArrowLeft className="h-4 w-4" />
             </button>
           </div>
         </main>
       )}
 
-      {/* ================= STEP 2: 49 REAL-PHOTO CATALOGS ================= */}
-      {step === 2 && (
+      {/* ================= STEP 2: 71 REAL-PHOTO CATALOGS (HOST) ================= */}
+      {isHost && step === 2 && (
         <>
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 pt-6 pb-32">
             <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
@@ -929,7 +2117,7 @@ export const LettersGamePage: React.FC = () => {
                 className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black"
               >
                 <ArrowRight className="h-3.5 w-3.5" />
-                العودة لإعداد الفريقين
+                العودة لإعداد الغرفة والفريقين
               </button>
             </div>
 
@@ -983,7 +2171,8 @@ export const LettersGamePage: React.FC = () => {
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-slate-600">
-                  {filteredCatalogs.length} كتالوج ظاهر · <strong className="text-[#1A1526]">المحدد: {selectedCatIds.length}</strong>
+                  {filteredCatalogs.length} كتالوج ظاهر ·{' '}
+                  <strong className="text-[#1A1526]">المحدد: {selectedCatIds.length}</strong>
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   {selectedCatIds.length > 0 && (
@@ -1012,7 +2201,6 @@ export const LettersGamePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Interactive Real-Photo Catalog Cards */}
               <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
                 {filteredCatalogs.map((cat) => {
                   const selected = selectedCatIds.includes(cat.id);
@@ -1065,7 +2253,7 @@ export const LettersGamePage: React.FC = () => {
                   {selectedStats.count} كتالوج · {selectedStats.totalQuestions} سؤالاً متنوعاً
                 </div>
                 <div className="text-xs font-medium text-slate-600">
-                  تغطية كاملة لـ ٢٨ حرفاً عربياً مع نظام منع التكرار وتعديل الخلايا اليدوي
+                  تغطية كاملة لـ ٢٨ حرفاً عربياً مع نظام منع التكرار {playMode === 'online' ? '· متزامن أونلاين مع جميع المتصلين' : ''}
                 </div>
               </div>
 
@@ -1099,36 +2287,49 @@ export const LettersGamePage: React.FC = () => {
         </>
       )}
 
-      {/* ================= STEP 3: AUTHENTIC INTERLOCKING 7x7 HEXAGONAL HONEYCOMB BOARD ================= */}
-      {step === 3 && (
+      {/* ================= STEP 3: AUTHENTIC INTERLOCKING 7x7 HONEYCOMB BOARD (SYNCED FOR ALL!) ================= */}
+      {viewStep === 3 && (isHost || guestSynced) && (
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6 py-6">
           <div className="grid grid-cols-1 md:grid-cols-3 items-stretch gap-3.5 mb-5">
+            {/* Team 1 Header Card */}
             <div
-              onClick={() => setCurrentTurn(1)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === 'Enter' && setCurrentTurn(1)}
-              className={`cursor-pointer rounded-2xl border-[1.5px] border-[#151B26] bg-white p-4 transition flex flex-col justify-between ${
-                currentTurn === 1 ? 'shadow-[5px_5px_0px_#0D7C66] -translate-y-0.5 ring-3 ring-[#0D7C66]' : 'shadow-[3px_3px_0px_#151B26] opacity-90'
+              onClick={() => isHost && setCurrentTurn(1)}
+              role={isHost ? 'button' : undefined}
+              tabIndex={isHost ? 0 : undefined}
+              onKeyDown={(e) => isHost && e.key === 'Enter' && setCurrentTurn(1)}
+              className={`${isHost ? 'cursor-pointer' : ''} rounded-2xl border-[1.5px] border-[#151B26] bg-white p-4 transition flex flex-col justify-between ${
+                viewCurrentTurn === 1
+                  ? 'shadow-[5px_5px_0px_#0D7C66] -translate-y-0.5 ring-3 ring-[#0D7C66]'
+                  : 'shadow-[3px_3px_0px_#151B26] opacity-90'
               }`}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <span
                     className="hex-cell flex h-9 w-8 items-center justify-center text-white"
-                    style={{ backgroundColor: team1Color }}
+                    style={{ backgroundColor: viewTeam1Color }}
                   >
-                    {team1Axis === 'vertical' ? <MoveVertical className="h-4 w-4" /> : <MoveHorizontal className="h-4 w-4" />}
+                    {viewTeam1Axis === 'vertical' ? (
+                      <MoveVertical className="h-4 w-4" />
+                    ) : (
+                      <MoveHorizontal className="h-4 w-4" />
+                    )}
                   </span>
                   <div>
-                    <div className="text-sm font-black text-[#151B26]">{displayTeam1}</div>
+                    <div className="text-sm font-black text-[#151B26]">
+                      {viewTeam1} {myTeam === 1 && playMode === 'online' && <span className="text-[10px] text-[#0D7C66]">(فريقك)</span>}
+                    </div>
                     <div className="text-[11px] font-bold text-slate-600">
-                      {freeDirectionMode ? 'مسار حر' : team1Axis === 'vertical' ? 'أعلى ↕ أسفل' : 'يمين ↔ يسار'}
+                      {viewFreeDirectionMode
+                        ? 'مسار حر'
+                        : viewTeam1Axis === 'vertical'
+                        ? 'أعلى ↕ أسفل'
+                        : 'يمين ↔ يسار'}
                     </div>
                   </div>
                 </div>
                 <div className="font-display text-3xl font-black text-[#151B26]">
-                  {owners.filter((o) => o === 1).length}
+                  {viewOwners.filter((o) => o === 1).length}
                 </div>
               </div>
               <div className="mt-2.5 pt-2 border-t border-[#151B26]/10 flex items-center justify-between text-[11px] font-extrabold">
@@ -1157,61 +2358,87 @@ export const LettersGamePage: React.FC = () => {
               </div>
             </div>
 
+            {/* Center Turn Box */}
             <div className="rounded-2xl border-[1.5px] border-[#151B26] bg-[#151B26] p-4 text-center text-white shadow-[4px_4px_0px_#0D7C66] flex flex-col justify-center">
-              {drawingFirst ? (
+              {viewDrawingFirst ? (
                 <div className="flex items-center justify-center gap-2 text-sm font-black text-[#C4EFE0]">
                   <Dices className="h-5 w-5 animate-spin" />
                   <span>جاري سحب القرعة...</span>
                 </div>
-              ) : winner !== 0 ? (
+              ) : viewWinner !== 0 ? (
                 <div className="space-y-1">
                   <div className="text-base font-black text-[#C4EFE0]">
-                    🏆 فاز فريق {winner === 1 ? displayTeam1 : displayTeam2}!
+                    🏆 فاز فريق {viewWinner === 1 ? viewTeam1 : viewTeam2}!
                   </div>
-                  <button type="button" onClick={startBoardRound} className="text-xs font-black text-[#FDECE8] hover:underline">
-                    جولة جديدة بحروف عشوائية
-                  </button>
+                  {isHost && (
+                    <button
+                      type="button"
+                      onClick={startBoardRound}
+                      className="text-xs font-black text-[#FDECE8] hover:underline"
+                    >
+                      جولة جديدة بحروف عشوائية
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div>
                   <div className="text-[11px] font-bold text-slate-400">دور اختيار الحرف الآن</div>
                   <div className="mt-1 text-base font-black text-[#C4EFE0]">
-                    {currentTurn === 1 ? displayTeam1 : displayTeam2}
+                    {viewCurrentTurn === 1 ? viewTeam1 : viewTeam2}
                   </div>
                   <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
                     <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                    <span>خليتان ذهبيتان على اللوحة</span>
+                    <span>
+                      {playMode === 'online' && !isHost
+                        ? viewAllowActiveTeamPick && myTeam === viewCurrentTurn
+                          ? 'دور فريقك — اضغط أي حرف للبدء!'
+                          : 'متزامن لحظياً مع الغرفة'
+                        : 'خليتان ذهبيتان على اللوحة'}
+                    </span>
                   </div>
                 </div>
               )}
             </div>
 
+            {/* Team 2 Header Card */}
             <div
-              onClick={() => setCurrentTurn(2)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === 'Enter' && setCurrentTurn(2)}
-              className={`cursor-pointer rounded-2xl border-[1.5px] border-[#151B26] bg-white p-4 transition flex flex-col justify-between ${
-                currentTurn === 2 ? 'shadow-[5px_5px_0px_#D6452D] -translate-y-0.5 ring-3 ring-[#D6452D]' : 'shadow-[3px_3px_0px_#151B26] opacity-90'
+              onClick={() => isHost && setCurrentTurn(2)}
+              role={isHost ? 'button' : undefined}
+              tabIndex={isHost ? 0 : undefined}
+              onKeyDown={(e) => isHost && e.key === 'Enter' && setCurrentTurn(2)}
+              className={`${isHost ? 'cursor-pointer' : ''} rounded-2xl border-[1.5px] border-[#151B26] bg-white p-4 transition flex flex-col justify-between ${
+                viewCurrentTurn === 2
+                  ? 'shadow-[5px_5px_0px_#D6452D] -translate-y-0.5 ring-3 ring-[#D6452D]'
+                  : 'shadow-[3px_3px_0px_#151B26] opacity-90'
               }`}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <span
                     className="hex-cell flex h-9 w-8 items-center justify-center text-white"
-                    style={{ backgroundColor: team2Color }}
+                    style={{ backgroundColor: viewTeam2Color }}
                   >
-                    {team2Axis === 'vertical' ? <MoveVertical className="h-4 w-4" /> : <MoveHorizontal className="h-4 w-4" />}
+                    {viewTeam2Axis === 'vertical' ? (
+                      <MoveVertical className="h-4 w-4" />
+                    ) : (
+                      <MoveHorizontal className="h-4 w-4" />
+                    )}
                   </span>
                   <div>
-                    <div className="text-sm font-black text-[#151B26]">{displayTeam2}</div>
+                    <div className="text-sm font-black text-[#151B26]">
+                      {viewTeam2} {myTeam === 2 && playMode === 'online' && <span className="text-[10px] text-[#D6452D]">(فريقك)</span>}
+                    </div>
                     <div className="text-[11px] font-bold text-slate-600">
-                      {freeDirectionMode ? 'مسار حر' : team2Axis === 'vertical' ? 'أعلى ↕ أسفل' : 'يمين ↔ يسار'}
+                      {viewFreeDirectionMode
+                        ? 'مسار حر'
+                        : viewTeam2Axis === 'vertical'
+                        ? 'أعلى ↕ أسفل'
+                        : 'يمين ↔ يسار'}
                     </div>
                   </div>
                 </div>
                 <div className="font-display text-3xl font-black text-[#151B26]">
-                  {owners.filter((o) => o === 2).length}
+                  {viewOwners.filter((o) => o === 2).length}
                 </div>
               </div>
               <div className="mt-2.5 pt-2 border-t border-[#151B26]/10 flex items-center justify-between text-[11px] font-extrabold">
@@ -1241,8 +2468,7 @@ export const LettersGamePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Manual Cell Edit Mode Notice */}
-          {manualEditMode && (
+          {isHost && manualEditMode && (
             <div className="mb-4 rounded-2xl border-[1.5px] border-[#151B26] bg-[#FEF3DC] px-4 py-3 text-xs font-black text-[#92400E] flex flex-wrap items-center justify-between gap-2 animate-pop-in">
               <span>✏️ وضع التصحيح اليدوي مفعّل: اضغط على أي خلية في الشبكة لتغيير لونها أو إعادة فتحها.</span>
               <button
@@ -1258,21 +2484,23 @@ export const LettersGamePage: React.FC = () => {
             </div>
           )}
 
-          {winner !== 0 && (
+          {viewWinner !== 0 && (
             <div className="mb-6 rounded-2xl border-2 border-[#151B26] bg-[#C4EFE0] p-5 shadow-[5px_5px_0px_#151B26] flex flex-col sm:flex-row items-center justify-between gap-4 animate-pop-in">
               <div className="flex items-center gap-3">
                 <Trophy className="h-9 w-9 text-[#0D7C66] shrink-0" />
                 <div>
                   <h2 className="text-xl font-black text-[#151B26]">
-                    مبروك لفريق «{winner === 1 ? displayTeam1 : displayTeam2}» إكمال المسار!
+                    مبروك لفريق «{viewWinner === 1 ? viewTeam1 : viewTeam2}» إكمال المسار!
                   </h2>
                   <p className="text-xs font-bold text-slate-700">المسار الفائز مضيء الآن عبر الخلايا المتصلة.</p>
                 </div>
               </div>
               <div className="flex items-center gap-2.5">
-                <button type="button" onClick={startBoardRound} className="btn-ink rounded-xl px-5 py-2.5 text-xs font-black">
-                  جولة جديدة
-                </button>
+                {isHost && (
+                  <button type="button" onClick={startBoardRound} className="btn-ink rounded-xl px-5 py-2.5 text-xs font-black">
+                    جولة جديدة
+                  </button>
+                )}
                 <Link to="/arena" className="btn-ghost-arena rounded-xl px-4 py-2.5 text-xs font-black">
                   ساحة الألعاب
                 </Link>
@@ -1280,16 +2508,15 @@ export const LettersGamePage: React.FC = () => {
             </div>
           )}
 
-          {/* AUTHENTIC 7x7 INTERLOCKING HONEYCOMB HEXAGONAL ARENA (Real Colored Border Cells!) */}
+          {/* AUTHENTIC 7x7 INTERLOCKING HONEYCOMB HEXAGONAL ARENA */}
           <div className="relative mx-auto max-w-[660px] rounded-3xl border-2 border-[#151B26] bg-white p-3 sm:p-6 shadow-[7px_7px_0px_#151B26]">
-            {/* Legend Pill Bar */}
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-2 text-[11px] font-black">
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 text-[#151B26]">
                   <span className="hex-cell inline-block h-4 w-3.5" style={{ backgroundColor: topBottomColor }} />
-                  {freeDirectionMode ? 'خلايا الإطار الذهبي (مسار حر)' : 'خلايا الأعلى والأسفل'}
+                  {viewFreeDirectionMode ? 'خلايا الإطار الذهبي (مسار حر)' : 'خلايا الأعلى والأسفل'}
                 </span>
-                {!freeDirectionMode && (
+                {!viewFreeDirectionMode && (
                   <span className="inline-flex items-center gap-1.5 text-[#151B26]">
                     <span className="hex-cell inline-block h-4 w-3.5" style={{ backgroundColor: leftRightColor }} />
                     خلايا اليمين واليسار
@@ -1318,16 +2545,15 @@ export const LettersGamePage: React.FC = () => {
                 </filter>
               </defs>
 
-              {/* 1. PERIMETER HEXAGONAL BORDER CELLS (Top, Bottom, Left, Right + 4 Split Corners!) */}
-              {/* Top Border Row (gridRow = 0, cols 0..5) */}
+              {/* Top Border Row */}
               {[0, 1, 2, 3, 4, 5].map((gc) => {
                 const { cx, cy } = gridHexCenter(0, gc);
                 const verts = hexVerts(cx, cy, HEX_R - 1.5);
                 const innerVerts = hexVerts(cx, cy, HEX_R - 7);
                 const isLeftCorner = gc === 0;
                 const isRightCorner = gc === 5;
-                const fillTB = freeDirectionMode ? '#D97706' : topBottomColor;
-                const fillLR = freeDirectionMode ? '#1E293B' : leftRightColor;
+                const fillTB = viewFreeDirectionMode ? '#D97706' : topBottomColor;
+                const fillLR = viewFreeDirectionMode ? '#1E293B' : leftRightColor;
 
                 if (isLeftCorner || isRightCorner) {
                   const leftHalf = [verts[0], verts[5], verts[4], verts[3]];
@@ -1361,19 +2587,8 @@ export const LettersGamePage: React.FC = () => {
 
                 return (
                   <g key={`top-${gc}`}>
-                    <polygon
-                      points={pts(verts)}
-                      fill={fillTB}
-                      stroke="#151B26"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    <polygon
-                      points={pts(innerVerts)}
-                      fill="none"
-                      stroke="rgba(255,255,255,0.22)"
-                      strokeWidth="1.5"
-                    />
+                    <polygon points={pts(verts)} fill={fillTB} stroke="#151B26" strokeWidth="3" strokeLinejoin="round" />
+                    <polygon points={pts(innerVerts)} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
                     <path
                       d={`M ${cx - 8} ${cy - 3} L ${cx} ${cy + 6} L ${cx + 8} ${cy - 3}`}
                       fill="none"
@@ -1386,15 +2601,15 @@ export const LettersGamePage: React.FC = () => {
                 );
               })}
 
-              {/* Bottom Border Row (gridRow = 6, cols 0..5) */}
+              {/* Bottom Border Row */}
               {[0, 1, 2, 3, 4, 5].map((gc) => {
                 const { cx, cy } = gridHexCenter(6, gc);
                 const verts = hexVerts(cx, cy, HEX_R - 1.5);
                 const innerVerts = hexVerts(cx, cy, HEX_R - 7);
                 const isLeftCorner = gc === 0;
                 const isRightCorner = gc === 5;
-                const fillTB = freeDirectionMode ? '#D97706' : topBottomColor;
-                const fillLR = freeDirectionMode ? '#1E293B' : leftRightColor;
+                const fillTB = viewFreeDirectionMode ? '#D97706' : topBottomColor;
+                const fillLR = viewFreeDirectionMode ? '#1E293B' : leftRightColor;
 
                 if (isLeftCorner || isRightCorner) {
                   const leftHalf = [verts[0], verts[5], verts[4], verts[3]];
@@ -1428,19 +2643,8 @@ export const LettersGamePage: React.FC = () => {
 
                 return (
                   <g key={`bot-${gc}`}>
-                    <polygon
-                      points={pts(verts)}
-                      fill={fillTB}
-                      stroke="#151B26"
-                      strokeWidth="3"
-                      strokeLinejoin="round"
-                    />
-                    <polygon
-                      points={pts(innerVerts)}
-                      fill="none"
-                      stroke="rgba(255,255,255,0.22)"
-                      strokeWidth="1.5"
-                    />
+                    <polygon points={pts(verts)} fill={fillTB} stroke="#151B26" strokeWidth="3" strokeLinejoin="round" />
+                    <polygon points={pts(innerVerts)} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
                     <path
                       d={`M ${cx - 8} ${cy + 3} L ${cx} ${cy - 6} L ${cx + 8} ${cy + 3}`}
                       fill="none"
@@ -1453,29 +2657,18 @@ export const LettersGamePage: React.FC = () => {
                 );
               })}
 
-              {/* Left & Right Border Columns (gridRow = 1..5, gridCol = 0 and 6) */}
+              {/* Left & Right Border Columns */}
               {[1, 2, 3, 4, 5].map((gr) =>
                 [0, 6].map((gc) => {
                   const { cx, cy } = gridHexCenter(gr, gc);
                   const verts = hexVerts(cx, cy, HEX_R - 1.5);
                   const innerVerts = hexVerts(cx, cy, HEX_R - 7);
-                  const fillLR = freeDirectionMode ? '#1E293B' : leftRightColor;
+                  const fillLR = viewFreeDirectionMode ? '#1E293B' : leftRightColor;
                   const isLeft = gc === 0;
                   return (
                     <g key={`side-${gr}-${gc}`}>
-                      <polygon
-                        points={pts(verts)}
-                        fill={fillLR}
-                        stroke="#151B26"
-                        strokeWidth="3"
-                        strokeLinejoin="round"
-                      />
-                      <polygon
-                        points={pts(innerVerts)}
-                        fill="none"
-                        stroke="rgba(255,255,255,0.22)"
-                        strokeWidth="1.5"
-                      />
+                      <polygon points={pts(verts)} fill={fillLR} stroke="#151B26" strokeWidth="3" strokeLinejoin="round" />
+                      <polygon points={pts(innerVerts)} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
                       <path
                         d={
                           isLeft
@@ -1493,28 +2686,40 @@ export const LettersGamePage: React.FC = () => {
                 })
               )}
 
-              {/* 2. PLAYABLE 5x5 ARABIC LETTER HEXAGONS (Interlocking directly into borders!) */}
+              {/* 5x5 Playable Hexagons */}
               {[0, 1, 2, 3, 4].map((r) =>
                 [0, 1, 2, 3, 4].map((c) => {
                   const idx = r * 5 + c;
                   const { cx, cy } = gridHexCenter(r + 1, c + 1);
                   const verts = hexVerts(cx, cy, HEX_R - 1.5);
                   const innerVerts = hexVerts(cx, cy, HEX_R - 6.5);
-                  const owner = owners[idx];
-                  const isWinCell = winningPath.includes(idx);
-                  const isGolden = goldenCells.includes(idx) && owner === 0;
-                  const canClick = manualEditMode || (owner === 0 && winner === 0 && !drawingFirst);
+                  const owner = viewOwners[idx];
+                  const isWinCell = viewWinningPath.includes(idx);
+                  const isGolden = viewGoldenCells.includes(idx) && owner === 0;
+
+                  const guestCanClick =
+                    playMode === 'online' &&
+                    networkRole === 'guest' &&
+                    viewAllowActiveTeamPick &&
+                    myTeam === viewCurrentTurn &&
+                    owner === 0 &&
+                    viewWinner === 0 &&
+                    !viewDrawingFirst;
+
+                  const hostCanClick = isHost && (manualEditMode || (owner === 0 && viewWinner === 0 && !viewDrawingFirst));
+                  const canClick = hostCanClick || guestCanClick;
+
                   const fill =
                     owner === 1
-                      ? team1Color
+                      ? viewTeam1Color
                       : owner === 2
-                      ? team2Color
+                      ? viewTeam2Color
                       : isGolden
                       ? '#FFFBEB'
                       : '#F7F4ED';
                   const strokeCol = isWinCell
                     ? '#FBBF24'
-                    : manualEditMode
+                    : manualEditMode && isHost
                     ? '#D97706'
                     : isGolden
                     ? '#D97706'
@@ -1530,7 +2735,7 @@ export const LettersGamePage: React.FC = () => {
                       }`}
                       role="button"
                       tabIndex={canClick ? 0 : -1}
-                      aria-label={`خلية حرف ${boardLetters[idx]}`}
+                      aria-label={`خلية حرف ${viewBoardLetters[idx]}`}
                       onKeyDown={(e) => {
                         if ((e.key === 'Enter' || e.key === ' ') && canClick) {
                           e.preventDefault();
@@ -1542,7 +2747,7 @@ export const LettersGamePage: React.FC = () => {
                         points={pts(verts)}
                         fill={fill}
                         stroke={strokeCol}
-                        strokeWidth={isWinCell ? '5' : manualEditMode ? '4' : '3.2'}
+                        strokeWidth={isWinCell ? '5' : manualEditMode && isHost ? '4' : '3.2'}
                         strokeLinejoin="round"
                         filter={isWinCell ? 'url(#winGlow)' : undefined}
                       />
@@ -1559,13 +2764,7 @@ export const LettersGamePage: React.FC = () => {
                         strokeWidth="1.5"
                       />
                       {isGolden && (
-                        <text
-                          x={cx}
-                          y={cy - 22}
-                          textAnchor="middle"
-                          fontSize="13"
-                          fill="#D97706"
-                        >
+                        <text x={cx} y={cy - 22} textAnchor="middle" fontSize="13" fill="#D97706">
                           ★
                         </text>
                       )}
@@ -1579,17 +2778,17 @@ export const LettersGamePage: React.FC = () => {
                         fill={textColor}
                         style={{ pointerEvents: 'none' }}
                       >
-                        {boardLetters[idx]}
+                        {viewBoardLetters[idx]}
                       </text>
                     </g>
                   );
                 })
               )}
 
-              {/* 3. GLOWING ANIMATED WINNING PATH CONNECTOR */}
-              {winningPath.length >= 2 && (
+              {/* Glowing Winning Path */}
+              {viewWinningPath.length >= 2 && (
                 <polyline
-                  points={winningPath
+                  points={viewWinningPath
                     .map((cellIdx) => {
                       const rr = Math.floor(cellIdx / 5);
                       const cc = cellIdx % 5;
@@ -1612,35 +2811,43 @@ export const LettersGamePage: React.FC = () => {
           </div>
 
           <div className="mt-5 flex flex-wrap justify-center gap-3">
-            {!owners.some((o) => o !== 0) && winner === 0 && (
-              <button
-                type="button"
-                onClick={reshuffleBoardLetters}
-                className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black"
-              >
-                <Shuffle className="h-3.5 w-3.5 text-[#0D7C66]" />
-                خلط الحروف عشوائياً
+            {isHost ? (
+              <>
+                {!viewOwners.some((o) => o !== 0) && viewWinner === 0 && (
+                  <button
+                    type="button"
+                    onClick={reshuffleBoardLetters}
+                    className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black"
+                  >
+                    <Shuffle className="h-3.5 w-3.5 text-[#0D7C66]" />
+                    خلط الحروف عشوائياً
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTone('click');
+                    setManualEditMode((v) => !v);
+                    setEditingCellIdx(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] border-[#151B26] px-4 py-2 text-xs font-black transition ${
+                    manualEditMode
+                      ? 'bg-[#D97706] text-white shadow-[3px_3px_0px_#151B26]'
+                      : 'bg-[#E6F7F2] text-[#0D7C66] hover:bg-[#C4EFE0]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {manualEditMode ? 'إغلاق التعديل اليدوي' : 'تعديل خلية يدوياً (تصحيح خطأ)'}
+                </button>
+                <button type="button" onClick={() => setStep(1)} className="btn-ghost-arena rounded-xl px-4 py-2 text-xs font-black">
+                  إعدادات جديدة
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={switchToLocalMode} className="btn-ghost-arena rounded-xl px-4 py-2 text-xs font-black text-rose-700">
+                مغادرة الغرفة
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                playTone('click');
-                setManualEditMode((v) => !v);
-                setEditingCellIdx(null);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border-[1.5px] border-[#151B26] px-4 py-2 text-xs font-black transition ${
-                manualEditMode
-                  ? 'bg-[#D97706] text-white shadow-[3px_3px_0px_#151B26]'
-                  : 'bg-[#E6F7F2] text-[#0D7C66] hover:bg-[#C4EFE0]'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              {manualEditMode ? 'إغلاق التعديل اليدوي' : 'تعديل خلية يدوياً (تصحيح خطأ)'}
-            </button>
-            <button type="button" onClick={() => setStep(1)} className="btn-ghost-arena rounded-xl px-4 py-2 text-xs font-black">
-              إعدادات جديدة
-            </button>
             <button type="button" onClick={() => setRulesModalOpen(true)} className="btn-mint rounded-xl px-4 py-2 text-xs font-black">
               تذكير بالقواعد
             </button>
@@ -1648,8 +2855,8 @@ export const LettersGamePage: React.FC = () => {
         </main>
       )}
 
-      {/* Manual Cell Correction Modal */}
-      {editingCellIdx !== null && (
+      {/* Manual Cell Correction Modal (Host) */}
+      {isHost && editingCellIdx !== null && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#151B26]/65 p-4 backdrop-blur-sm"
           onClick={() => setEditingCellIdx(null)}
@@ -1671,7 +2878,7 @@ export const LettersGamePage: React.FC = () => {
                 className="w-full rounded-xl border-[1.5px] border-[#151B26] py-3 text-sm font-black text-white shadow-[3px_3px_0px_#151B26]"
                 style={{ backgroundColor: team1Color }}
               >
-                تعيين لفريق «{displayTeam1}»
+                تعيين لفريق «{viewTeam1}»
               </button>
               <button
                 type="button"
@@ -1679,7 +2886,7 @@ export const LettersGamePage: React.FC = () => {
                 className="w-full rounded-xl border-[1.5px] border-[#151B26] py-3 text-sm font-black text-white shadow-[3px_3px_0px_#151B26]"
                 style={{ backgroundColor: team2Color }}
               >
-                تعيين لفريق «{displayTeam2}»
+                تعيين لفريق «{viewTeam2}»
               </button>
               <button
                 type="button"
@@ -1693,66 +2900,77 @@ export const LettersGamePage: React.FC = () => {
         </div>
       )}
 
-      {/* ================= STEP 4: FULL-PAGE QUESTION STAGE ================= */}
-      {step === 4 && activeCellIdx !== null && activeQuestion && (
+      {/* ================= STEP 4: FULL-PAGE QUESTION STAGE + SYNCED MULTIPLAYER BUZZER ================= */}
+      {viewStep === 4 && viewActiveCellIdx !== null && viewActiveQuestion && (
         <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-between px-4 sm:px-8 py-6 sm:py-8 animate-pop-in">
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl poster-card p-4">
             <div className="flex items-center gap-3.5">
-              <button
-                type="button"
-                onClick={() => setStep(3)}
-                className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black"
-              >
-                <ArrowRight className="h-4 w-4" />
-                الرجوع للخلية
-              </button>
+              {isHost && (
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="btn-ghost-arena inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  الرجوع للخلية
+                </button>
+              )}
 
               <div className="hex-cell flex h-14 w-12 items-center justify-center bg-[#C4EFE0] font-display text-2xl font-black text-[#151B26]">
-                {boardLetters[activeCellIdx]}
+                {viewBoardLetters[viewActiveCellIdx]}
               </div>
               <div>
                 <div className="text-xs font-bold text-slate-600">
-                  الإجابة تبدأ بحرف «{boardLetters[activeCellIdx]}»
+                  الإجابة تبدأ بحرف «{viewBoardLetters[viewActiveCellIdx]}»
                 </div>
-                <div className="text-sm font-black text-[#151B26]">{activeQuestion.catalogTitle}</div>
+                <div className="text-sm font-black text-[#151B26]">{viewActiveQuestion.catalogTitle}</div>
               </div>
             </div>
 
             <div
               className={`inline-flex items-center gap-2 rounded-xl border-[1.5px] border-[#151B26] px-4 py-2 font-display text-xl font-black shadow-[3px_3px_0px_#151B26] ${
-                timerStage === 'steal'
+                viewTimerStage === 'steal'
                   ? 'bg-[#D6452D] text-white'
-                  : timerStage === 'done'
+                  : viewTimerStage === 'done'
                   ? 'bg-[#151B26] text-[#FDECE8]'
                   : 'bg-[#F7F4ED] text-[#151B26]'
               }`}
             >
               <Clock className="h-5 w-5" />
-              <span>{secondsLeft} ث</span>
+              <span>{viewSecondsLeft} ث</span>
             </div>
           </div>
 
           <div className="my-6 flex-1 flex flex-col items-center justify-center rounded-3xl border-2 border-[#151B26] bg-white p-6 sm:p-10 text-center shadow-[8px_8px_0px_#151B26]">
             <div className="flex flex-wrap items-center justify-center gap-2 mb-5">
               <div className="inline-flex items-center gap-2 rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] px-4 py-1.5 text-xs sm:text-sm font-black">
-                {buzzedTeam !== 0 ? (
+                {viewBuzzedTeam !== 0 ? (
                   <span className="text-[#0D7C66]">
-                    ⚡ ضغط الجرس أولاً: <strong>{buzzedTeam === 1 ? displayTeam1 : displayTeam2}</strong>
+                    ⚡ ضغط الجرس أولاً:{' '}
+                    <strong>
+                      {viewBuzzedByName
+                        ? `${viewBuzzedByName} (${viewBuzzedTeam === 1 ? viewTeam1 : viewTeam2})`
+                        : viewBuzzedTeam === 1
+                        ? viewTeam1
+                        : viewTeam2}
+                    </strong>
                   </span>
-                ) : timerStage === 'primary' ? (
+                ) : viewTimerStage === 'primary' ? (
                   <span className="text-[#151B26]">
-                    وقت فريق: <strong className="text-[#0D7C66]">{currentTurn === 1 ? displayTeam1 : displayTeam2}</strong>
+                    وقت فريق:{' '}
+                    <strong className="text-[#0D7C66]">{viewCurrentTurn === 1 ? viewTeam1 : viewTeam2}</strong>
                   </span>
-                ) : timerStage === 'steal' ? (
+                ) : viewTimerStage === 'steal' ? (
                   <span className="text-[#D6452D]">
-                    ⚡ فرصة الخطف لفريق: <strong>{currentTurn === 1 ? displayTeam2 : displayTeam1}</strong>
+                    ⚡ فرصة الخطف لفريق:{' '}
+                    <strong>{viewCurrentTurn === 1 ? viewTeam2 : viewTeam1}</strong>
                   </span>
                 ) : (
                   <span className="text-[#D6452D]">انتهى الوقت بالكامل</span>
                 )}
               </div>
 
-              {goldenCells.includes(activeCellIdx) && (
+              {viewGoldenCells.includes(viewActiveCellIdx) && (
                 <div className="inline-flex items-center gap-1.5 rounded-xl border-[1.5px] border-[#D97706] bg-[#FEF3DC] px-3.5 py-1.5 text-xs font-black text-[#92400E]">
                   <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
                   خلية ذهبية — الفائز يضمن أولوية اختيار الحرف القادم!
@@ -1761,103 +2979,190 @@ export const LettersGamePage: React.FC = () => {
             </div>
 
             <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl font-black leading-[1.45] text-[#151B26] max-w-4xl">
-              {activeQuestion.question}
+              {viewActiveQuestion.question}
             </h1>
 
-            {/* LIVE SPEED BUZZER (جرس السرعة المباشر لكلا الفريقين) */}
-            {!showAnswer && (
+            {/* Live Submitted Typed Answer Bubble */}
+            {viewSubmittedAnswer && !viewShowAnswer && (
+              <div className="mt-5 rounded-2xl border-2 border-[#0D7C66] bg-[#E6F7F2] px-5 py-3 text-sm font-black text-[#0A6656] animate-pop-in">
+                💬 إجابة «{viewSubmittedAnswer.playerName}»: <strong className="text-[#151B26] text-base">{viewSubmittedAnswer.text}</strong>
+              </div>
+            )}
+
+            {/* LIVE SPEED BUZZER (Local 1/2 OR Remote Player Phone Buzzer!) */}
+            {!viewShowAnswer && (
               <div className="mt-7 w-full max-w-2xl">
-                {buzzedTeam === 0 ? (
-                  <div className="rounded-2xl border-[1.5px] border-[#151B26]/20 bg-[#F7F4ED] p-3.5">
-                    <div className="flex items-center justify-center gap-1.5 text-[11px] font-black text-slate-600 mb-2.5">
-                      <Zap className="h-3.5 w-3.5 text-[#D97706]" />
-                      <span>جرس السرعة (اضغط أو استخدم مفتاح ١ و ٢ في لوحة المفاتيح):</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
+                {viewBuzzedTeam === 0 ? (
+                  playMode === 'online' && (myTeam === 1 || myTeam === 2) ? (
+                    <div className="rounded-2xl border-[1.5px] border-[#151B26]/20 bg-[#F7F4ED] p-4">
                       <button
                         type="button"
-                        onClick={() => {
-                          playTone('buzzer');
-                          setBuzzedTeam(1);
-                          setSecondsLeft(Math.min(12, Math.max(8, stealTimer)));
-                        }}
-                        className="rounded-xl border-2 border-[#151B26] py-3 px-4 text-sm sm:text-base font-black text-white shadow-[3px_3px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
-                        style={{ backgroundColor: team1Color }}
+                        disabled={viewBlockedBuzzTeam === myTeam}
+                        onClick={() =>
+                          triggerBuzzAction(
+                            myTeam,
+                            myPlayerRecord?.name || (myTeam === 1 ? viewTeam1 : viewTeam2)
+                          )
+                        }
+                        className="w-full rounded-2xl border-2 border-[#151B26] py-5 px-6 text-lg sm:text-xl font-black text-white shadow-[5px_5px_0px_#151B26] transition hover:-translate-y-0.5 active:translate-y-0.5 disabled:opacity-40 flex items-center justify-center gap-3"
+                        style={{ backgroundColor: myTeam === 1 ? viewTeam1Color : viewTeam2Color }}
                       >
-                        <Zap className="h-4 w-4" />
-                        <span>جرس {displayTeam1} [١]</span>
+                        <Zap className="h-6 w-6 animate-pulse" />
+                        <span>
+                          {viewBlockedBuzzTeam === myTeam
+                            ? 'انتهت محاولة فريقك — بانتظار الخصم للخطف'
+                            : `⚡ اضغط الجرس للإجابة (${myTeam === 1 ? viewTeam1 : viewTeam2}) [مسافة]`}
+                        </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTone('buzzer');
-                          setBuzzedTeam(2);
-                          setSecondsLeft(Math.min(12, Math.max(8, stealTimer)));
-                        }}
-                        className="rounded-xl border-2 border-[#151B26] py-3 px-4 text-sm sm:text-base font-black text-white shadow-[3px_3px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
-                        style={{ backgroundColor: team2Color }}
-                      >
-                        <Zap className="h-4 w-4" />
-                        <span>جرس {displayTeam2} [٢]</span>
-                      </button>
+
+                      {isHost && (
+                        <div className="mt-3 pt-3 border-t border-[#151B26]/10 flex items-center justify-center gap-2 text-[11px] font-bold text-slate-600">
+                          <span>أو جرس يدوي للمضيف:</span>
+                          <button
+                            type="button"
+                            onClick={() => triggerBuzzAction(1, viewTeam1)}
+                            className="rounded-lg border border-[#151B26] px-2.5 py-1 text-white"
+                            style={{ backgroundColor: viewTeam1Color }}
+                          >
+                            {viewTeam1}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => triggerBuzzAction(2, viewTeam2)}
+                            className="rounded-lg border border-[#151B26] px-2.5 py-1 text-white"
+                            style={{ backgroundColor: viewTeam2Color }}
+                          >
+                            {viewTeam2}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  ) : isHost ? (
+                    <div className="rounded-2xl border-[1.5px] border-[#151B26]/20 bg-[#F7F4ED] p-3.5">
+                      <div className="flex items-center justify-center gap-1.5 text-[11px] font-black text-slate-600 mb-2.5">
+                        <Zap className="h-3.5 w-3.5 text-[#D97706]" />
+                        <span>
+                          {playMode === 'online'
+                            ? 'جرس السرعة الحي (يضغط اللاعبون من أجهزتهم أو استخدم الأزرار هنا):'
+                            : 'جرس السرعة (اضغط أو استخدم مفتاح ١ و ٢ في لوحة المفاتيح):'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => triggerBuzzAction(1, viewTeam1)}
+                          className="rounded-xl border-2 border-[#151B26] py-3 px-4 text-sm sm:text-base font-black text-white shadow-[3px_3px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                          style={{ backgroundColor: viewTeam1Color }}
+                        >
+                          <Zap className="h-4 w-4" />
+                          <span>جرس {viewTeam1} [١]</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerBuzzAction(2, viewTeam2)}
+                          className="rounded-xl border-2 border-[#151B26] py-3 px-4 text-sm sm:text-base font-black text-white shadow-[3px_3px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                          style={{ backgroundColor: viewTeam2Color }}
+                        >
+                          <Zap className="h-4 w-4" />
+                          <span>جرس {viewTeam2} [٢]</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-[#151B26]/20 bg-[#F7F4ED] p-4 text-xs font-bold text-slate-600">
+                      👁️ وضع المتفرج — بانتظار أسرع لاعب يضغط الجرس للإجابة!
+                    </div>
+                  )
                 ) : (
+                  /* SOMEONE HAS BUZZED IN! */
                   <div
-                    className="rounded-2xl border-2 border-[#151B26] p-4 text-white shadow-[4px_4px_0px_#151B26] animate-pop-in"
-                    style={{ backgroundColor: buzzedTeam === 1 ? team1Color : team2Color }}
+                    className="rounded-2xl border-2 border-[#151B26] p-4 text-white shadow-[4px_4px_0px_#151B26] animate-pop-in space-y-3"
+                    style={{ backgroundColor: viewBuzzedTeam === 1 ? viewTeam1Color : viewTeam2Color }}
                   >
                     <div className="text-sm sm:text-base font-black">
-                      ⚡ الجرس مع فريق «{buzzedTeam === 1 ? displayTeam1 : displayTeam2}» الآن!
+                      ⚡ الجرس مع{' '}
+                      {viewBuzzedByName
+                        ? `«${viewBuzzedByName}» (${viewBuzzedTeam === 1 ? viewTeam1 : viewTeam2})`
+                        : `فريق «${viewBuzzedTeam === 1 ? viewTeam1 : viewTeam2}»`}{' '}
+                      الآن!
                     </div>
-                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => awardHexCell(buzzedTeam)}
-                        className="rounded-xl border-[1.5px] border-[#151B26] bg-white px-4 py-2 text-xs font-black text-[#0D7C66] shadow-[2px_2px_0px_#151B26]"
-                      >
-                        ✅ إجابة صحيحة — يأخذ الخلية
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTone('wrong');
-                          const otherTeam = buzzedTeam === 1 ? 2 : 1;
-                          setBuzzedTeam(0);
-                          setCurrentTurn(buzzedTeam);
-                          setTimerStage('steal');
-                          setSecondsLeft(stealTimer);
-                          showToast(
-                            `إجابة خاطئة — فرصة الخطف الآن لفريق «${otherTeam === 1 ? displayTeam1 : displayTeam2}» ⚡`,
-                            'warning'
-                          );
-                        }}
-                        className="rounded-xl border-[1.5px] border-[#151B26] bg-[#151B26] px-4 py-2 text-xs font-black text-white"
-                      >
-                        ❌ خاطئة ← خطف للخصم
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBuzzedTeam(0)}
-                        className="rounded-xl border border-white/40 bg-black/20 px-3 py-2 text-xs font-bold text-white"
-                      >
-                        إلغاء الجرس
-                      </button>
-                    </div>
+
+                    {/* Optional quick text answer input if this user's team holds the buzzer in online mode */}
+                    {playMode === 'online' && myTeam === viewBuzzedTeam && !isHost && (
+                      <form onSubmit={submitGuestTypedAnswer} className="flex gap-2 max-w-md mx-auto">
+                        <input
+                          type="text"
+                          value={guestAnswerInput}
+                          onChange={(e) => setGuestAnswerInput(e.target.value)}
+                          placeholder="اكتب إجابتك للمضيف (اختياري)..."
+                          className="flex-1 rounded-xl border border-[#151B26] bg-white px-3 py-2 text-xs font-black text-[#151B26] placeholder:text-slate-400 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-xl border border-[#151B26] bg-[#151B26] px-3.5 py-2 text-xs font-black text-white"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                        </button>
+                      </form>
+                    )}
+
+                    {isHost && (
+                      <div className="flex flex-wrap items-center justify-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => awardHexCell(viewBuzzedTeam)}
+                          className="rounded-xl border-[1.5px] border-[#151B26] bg-white px-4 py-2 text-xs font-black text-[#0D7C66] shadow-[2px_2px_0px_#151B26]"
+                        >
+                          ✅ إجابة صحيحة — يأخذ الخلية
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTone('wrong');
+                            const otherTeam = viewBuzzedTeam === 1 ? 2 : 1;
+                            const failedTeam = viewBuzzedTeam;
+                            setBuzzedTeam(0);
+                            setBuzzedByName('');
+                            setBlockedBuzzTeam(failedTeam);
+                            setCurrentTurn(failedTeam);
+                            setTimerStage('steal');
+                            setSecondsLeft(stealTimer);
+                            showToast(
+                              `إجابة خاطئة — فرصة الخطف الآن لفريق «${otherTeam === 1 ? viewTeam1 : viewTeam2}» ⚡`,
+                              'warning'
+                            );
+                          }}
+                          className="rounded-xl border-[1.5px] border-[#151B26] bg-[#151B26] px-4 py-2 text-xs font-black text-white"
+                        >
+                          ❌ خاطئة ← خطف للخصم
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBuzzedTeam(0);
+                            setBuzzedByName('');
+                          }}
+                          className="rounded-xl border border-white/40 bg-black/20 px-3 py-2 text-xs font-bold text-white"
+                        >
+                          إلغاء الجرس
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
-            {!showAnswer && (
+            {isHost && !viewShowAnswer && (
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                {timerStage === 'primary' && buzzedTeam === 0 && (
+                {viewTimerStage === 'primary' && viewBuzzedTeam === 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       playTone('buzzer');
                       setTimerStage('steal');
                       setSecondsLeft(stealTimer);
+                      setBlockedBuzzTeam(0);
                     }}
                     className="btn-coral inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-black"
                   >
@@ -1873,14 +3178,17 @@ export const LettersGamePage: React.FC = () => {
                   <RefreshCw className="h-4 w-4" />
                   تبديل السؤال
                 </button>
-                {((currentTurn === 1 && teamPowers.t1ExtraTime) || (currentTurn === 2 && teamPowers.t2ExtraTime)) && (
+                {((viewCurrentTurn === 1 && viewTeamPowers.t1ExtraTime) ||
+                  (viewCurrentTurn === 2 && viewTeamPowers.t2ExtraTime)) && (
                   <button
                     type="button"
                     onClick={() => {
                       playTone('click');
                       setSecondsLeft((s) => s + 15);
                       setTeamPowers((prev) =>
-                        currentTurn === 1 ? { ...prev, t1ExtraTime: false } : { ...prev, t2ExtraTime: false }
+                        viewCurrentTurn === 1
+                          ? { ...prev, t1ExtraTime: false }
+                          : { ...prev, t2ExtraTime: false }
                       );
                       showToast('⏳ تم تفعيل بطاقة الوقت الإضافي (+١٥ ثانية)!', 'info');
                     }}
@@ -1893,67 +3201,165 @@ export const LettersGamePage: React.FC = () => {
               </div>
             )}
 
-            {!showAnswer ? (
-              <div className="mt-9">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTone('click');
-                    setShowAnswer(true);
-                  }}
-                  className="btn-mint inline-flex items-center gap-2.5 rounded-2xl px-12 py-4 text-base sm:text-lg font-black"
-                >
-                  <Eye className="h-5 w-5" />
-                  كشف الإجابة
-                </button>
-              </div>
+            {!viewShowAnswer ? (
+              isHost && (
+                <div className="mt-9">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTone('click');
+                      setShowAnswer(true);
+                    }}
+                    className="btn-mint inline-flex items-center gap-2.5 rounded-2xl px-12 py-4 text-base sm:text-lg font-black"
+                  >
+                    <Eye className="h-5 w-5" />
+                    كشف الإجابة
+                  </button>
+                </div>
+              )
             ) : (
               <div className="mt-8 w-full max-w-3xl space-y-6 animate-pop-in">
                 <div className="rounded-3xl border-2 border-[#151B26] bg-[#C4EFE0] px-6 py-6 shadow-[5px_5px_0px_#151B26]">
                   <div className="text-xs font-black text-[#0D7C66]">الإجابة الصحيحة</div>
                   <div className="mt-2 font-display text-3xl sm:text-4xl lg:text-5xl font-black text-[#151B26]">
-                    {activeQuestion.answer}
+                    {viewActiveQuestion.answer}
                   </div>
                 </div>
 
-                <div>
-                  <div className="text-sm font-black text-[#151B26] mb-3">
-                    لمن تروح خلية حرف «{boardLetters[activeCellIdx]}»؟
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <button
-                      type="button"
-                      onClick={() => awardHexCell(1)}
-                      className="rounded-2xl border-2 border-[#151B26] p-5 text-center font-display text-xl font-black text-white shadow-[4px_4px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
-                      style={{ backgroundColor: team1Color }}
-                    >
-                      <CheckCircle2 className="h-6 w-6" />
-                      لصالح {displayTeam1}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => awardHexCell(2)}
-                      className="rounded-2xl border-2 border-[#151B26] p-5 text-center font-display text-xl font-black text-white shadow-[4px_4px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
-                      style={{ backgroundColor: team2Color }}
-                    >
-                      <CheckCircle2 className="h-6 w-6" />
-                      لصالح {displayTeam2}
-                    </button>
-                  </div>
+                {isHost && (
+                  <div>
+                    <div className="text-sm font-black text-[#151B26] mb-3">
+                      لمن تروح خلية حرف «{viewBoardLetters[viewActiveCellIdx]}»؟
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <button
+                        type="button"
+                        onClick={() => awardHexCell(1)}
+                        className="rounded-2xl border-2 border-[#151B26] p-5 text-center font-display text-xl font-black text-white shadow-[4px_4px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                        style={{ backgroundColor: viewTeam1Color }}
+                      >
+                        <CheckCircle2 className="h-6 w-6" />
+                        لصالح {viewTeam1}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => awardHexCell(2)}
+                        className="rounded-2xl border-2 border-[#151B26] p-5 text-center font-display text-xl font-black text-white shadow-[4px_4px_0px_#151B26] transition hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                        style={{ backgroundColor: viewTeam2Color }}
+                      >
+                        <CheckCircle2 className="h-6 w-6" />
+                        لصالح {viewTeam2}
+                      </button>
+                    </div>
 
-                  <button
-                    type="button"
-                    onClick={() => awardHexCell(0)}
-                    className="mt-3 btn-ghost-arena w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3 text-sm font-black"
-                  >
-                    <XCircle className="h-4 w-4 text-[#D6452D]" />
-                    تبقى الخلية مفتوحة (محد جاوب)
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => awardHexCell(0)}
+                      className="mt-3 btn-ghost-arena w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3 text-sm font-black"
+                    >
+                      <XCircle className="h-4 w-4 text-[#D6452D]" />
+                      تبقى الخلية مفتوحة (محد جاوب)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </main>
+      )}
+
+      {/* Join Online Room Modal */}
+      {joinModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#151B26]/70 p-4 backdrop-blur-sm"
+          onClick={() => setJoinModalOpen(false)}
+        >
+          <form
+            onSubmit={handleGuestJoinSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border-2 border-[#151B26] bg-white p-6 shadow-[8px_8px_0px_#0D7C66] animate-pop-in"
+          >
+            <div className="flex items-center justify-between mb-5">
+              <h2 className="font-display text-xl font-black text-[#151B26]">
+                انضم لغرفة خلية الحروف ⚡
+              </h2>
+              <button
+                type="button"
+                onClick={() => setJoinModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#151B26]/20 bg-[#F7F4ED] text-[#151B26]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-black text-[#151B26] mb-1.5">رمز الغرفة</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+                  placeholder="A B C 2 3 4"
+                  maxLength={8}
+                  className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] px-4 py-3 font-mono text-sm font-black tracking-[0.25em] text-[#151B26] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-black text-[#151B26] mb-1.5">اسمك</label>
+                <input
+                  type="text"
+                  value={joinName}
+                  onChange={(e) => setJoinName(e.target.value)}
+                  placeholder="اكتب اسمك هنا..."
+                  className="w-full rounded-xl border-[1.5px] border-[#151B26] bg-[#F7F4ED] px-4 py-3 text-sm font-black text-[#151B26] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-black text-[#151B26] mb-2">اختر فريقك</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { t: 1 as const, label: 'الفريق الأول', color: team1Color },
+                    { t: 2 as const, label: 'الفريق الثاني', color: team2Color },
+                    { t: 0 as const, label: 'متفرج', color: '#475569' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.t}
+                      type="button"
+                      onClick={() => {
+                        playTone('click');
+                        setJoinTeam(opt.t);
+                      }}
+                      className={`rounded-xl border-[1.5px] border-[#151B26] py-3 px-2 text-xs font-black transition ${
+                        joinTeam === opt.t
+                          ? 'text-white shadow-[3px_3px_0px_#151B26]'
+                          : 'bg-[#F7F4ED] text-[#151B26] hover:bg-white'
+                      }`}
+                      style={joinTeam === opt.t ? { backgroundColor: opt.color } : undefined}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6">
+              <button
+                type="submit"
+                className="btn-mint w-full inline-flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-black"
+              >
+                <span>دخول غرفة خلية الحروف</span>
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <p className="mt-2 text-center text-[11px] font-bold text-slate-500">
+                مجاني للضيوف وبدون تسجيل · جرس سرعة مباشر على شاشتك!
+              </p>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Rules Modal */}
@@ -1975,8 +3381,8 @@ export const LettersGamePage: React.FC = () => {
             <ul className="space-y-3 text-xs sm:text-sm font-medium leading-relaxed text-slate-700">
               <li>• لوحة خلية نحل متشابكة تحيط بها خلايا الحواف الملونة لكل فريق من الأعلى والأسفل ومن اليمين واليسار.</li>
               <li>• في النمط الكلاسيكي: يربط الفريق الأول خلايا حوافه المتقابلة قبل الخصم، وفي النمط الحر أي اتجاه متقابل يفوز!</li>
-              <li>• ⭐ الخليتان الذهبيتان تمنحان الفائز بهما أولوية اختيار الحرف القادم مباشرة، وعدّاد المسار يوضح لك كم خطوة تفصلك عن الفوز!</li>
-              <li>• ⚡ استخدم «جرس السرعة» داخل السؤال (بالضغط أو بمفتاحي ١ و ٢)، مع بطاقة +١٥ ثانية ووضع تصحيح الخلايا اليدوي في أي وقت.</li>
+              <li>• 🌐 في وضع الأونلاين (ملتي بلاير): كل لاعب يدخل برابط الدعوة على جواله ويرى اللوحة والسؤال مع جرس سرعة حي بالمسافة أو اللمس!</li>
+              <li>• ⭐ الخليتان الذهبيتان تمنحان الفائز بهما أولوية اختيار الحرف القادم مباشرة.</li>
             </ul>
             <button type="button" onClick={() => setRulesModalOpen(false)} className="mt-6 w-full btn-mint rounded-xl py-2.5 text-xs font-black">
               جاهزين!

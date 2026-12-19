@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <title>من أول | ساحة التحدّي</title>
+    <script>
+      (function () {
+        var repoBase = '/min-awwal';
+        var path = window.location.pathname || '/';
+        var rel = path.indexOf(repoBase) === 0 ? path.slice(repoBase.length) : path;
+        if (!rel || rel === '/404.html') rel = '/';
+        var search = window.location.search || '';
+        var hash = window.location.hash || '';
+        var target = repoBase + '/#' + (rel.startsWith('/') ? rel : '/' + rel) + search;
+        if (hash && !hash.startsWith('#/')) {
+          target += hash;
+        }
+        window.location.replace(target);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

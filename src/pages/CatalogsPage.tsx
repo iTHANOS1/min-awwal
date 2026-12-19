@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Check, ArrowLeft, Eye, Layers, Sparkles, X, Shuffle, Camera } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
@@ -14,20 +14,41 @@ import {
   type MinAwwalCatalog,
 } from '../data/catalogs';
 import { useApp } from '../context/AppContext';
+import { loadTabState, saveTabState } from '../utils/tabSession';
 
 export const CatalogsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { seenQAIds, savedRounds, customQAQuestions, playTone, showToast } = useApp();
 
-  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
-  const [collection, setCollection] = useState<'الكل' | 'بالصور' | CatalogCollection>(
-    () => (searchParams.get('filter') === 'photos' ? 'بالصور' : 'الكل')
+  // Read persisted tab state synchronously in lazy initializers so StrictMode remounts never overwrite it
+  const initialTab = useMemo(() => loadTabState<any>('catalogs_state_v1'), []);
+
+  const [search, setSearch] = useState(
+    () => searchParams.get('q') ?? (typeof initialTab?.search === 'string' ? initialTab.search : '')
   );
-  const [difficulty, setDifficulty] = useState<'الكل' | MinAwwalCatalog['difficulty']>('الكل');
-  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [collection, setCollection] = useState<'الكل' | 'بالصور' | CatalogCollection>(() =>
+    searchParams.get('filter') === 'photos'
+      ? 'بالصور'
+      : initialTab?.collection || 'الكل'
+  );
+  const [difficulty, setDifficulty] = useState<'الكل' | MinAwwalCatalog['difficulty']>(
+    () => initialTab?.difficulty || 'الكل'
+  );
+  const [pickedIds, setPickedIds] = useState<string[]>(() =>
+    Array.isArray(initialTab?.pickedIds) ? initialTab.pickedIds : []
+  );
   const [previewCat, setPreviewCat] = useState<MinAwwalCatalog | null>(null);
   const [burstId, setBurstId] = useState<string | null>(null);
+
+  useEffect(() => {
+    saveTabState('catalogs_state_v1', {
+      pickedIds,
+      search,
+      collection,
+      difficulty,
+    });
+  }, [pickedIds, search, collection, difficulty]);
 
   const excludedQAIds = useMemo(
     () => getAllExcludedQAIds(seenQAIds, savedRounds),
@@ -83,6 +104,12 @@ export const CatalogsPage: React.FC = () => {
     if (pickedIds.length === 0) return;
     playTone('correct');
     navigate(`/games/qa/play?catalogs=${pickedIds.join(',')}`);
+  };
+
+  const launchPickedInLettersMP = () => {
+    if (pickedIds.length === 0) return;
+    playTone('correct');
+    navigate(`/games/letters/play?catalogs=${pickedIds.join(',')}&mode=online`);
   };
 
   const pickRandomSix = () => {
@@ -375,7 +402,7 @@ export const CatalogsPage: React.FC = () => {
                 سيتم تجهيزها فوراً في «تحدّي اللوحة (سؤال وجواب)» بأسئلة غير متكررة
               </div>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -388,10 +415,17 @@ export const CatalogsPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={launchPickedInLettersMP}
+                className="btn-coral interactive-pill inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black"
+              >
+                <span>خلية الحروف (ملتي بلاير) 🌐</span>
+              </button>
+              <button
+                type="button"
                 onClick={launchPickedInQA}
                 className="btn-mint-bright interactive-pill inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-xs sm:text-sm font-black"
               >
-                <span>ابدأ اللعب بها الآن</span>
+                <span>ابدأ تحدّي اللوحة</span>
                 <ArrowLeft className="h-4 w-4" />
               </button>
             </div>
